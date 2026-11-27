@@ -1236,19 +1236,6 @@ entries:
     urls:
     - https://raw.githubusercontent.com/nebari-dev/helm-repository/gh-pages/helm/nebari-superset-0.2.0.tgz
     version: 0.2.0
-  pack-testbed:
-  - apiVersion: v2
-    appVersion: 0.1.0
-    created: "2026-12-01T11:17:26.704482781Z"
-    description: CI test fixture for the Nebari reusable workflows (build/release/signing)
-      and the NebariApp CRD API. NOT a production pack - do not install on shared
-      clusters.
-    digest: 8d8c790ea6dd54b036e44126c3ef14ab92d35af0aa6fc51fa7f10bd878243a71
-    name: pack-testbed
-    type: application
-    urls:
-    - https://raw.githubusercontent.com/nebari-dev/helm-repository/gh-pages/helm/pack-testbed-0.1.0.tgz
-    version: 0.1.0
   provenance-collector:
   - apiVersion: v2
     appVersion: 0.1.4
