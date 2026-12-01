@@ -1,0 +1,17 @@
+{{- $fullname := include "nebari-oci-mirror.fullname" . }}
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: {{ $fullname }}-tls
+  labels:
+    {{- include "nebari-oci-mirror.labels" . | nindent 4 }}
+spec:
+  secretName: {{ $fullname }}-tls
+  issuerRef:
+    name: {{ .Values.tls.issuer.name }}
+    kind: {{ .Values.tls.issuer.kind }}
+    group: cert-manager.io
+  # The NIC root CA only signs names under svc and svc.cluster.local, never IPs.
+  dnsNames:
+    - {{ include "nebari-oci-mirror.serviceHost" . }}
+    - {{ include "nebari-oci-mirror.serviceHost" . }}.cluster.local

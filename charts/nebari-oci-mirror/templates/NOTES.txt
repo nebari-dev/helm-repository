@@ -1,0 +1,11 @@
+The mirror is at https://{{ include "nebari-oci-mirror.serviceHost" . }} (port 443), proxying {{ .Values.upstream.url }}.
+
+Clients must trust the NIC trust bundle: mount the nebari-trust-bundle ConfigMap and set
+SSL_CERT_FILE=<mount>/ca-certificates.crt (or install it into the system store and set
+tls-root-certs = "system" in pixi's config).
+
+pixi config (.pixi/config.toml or ~/.pixi/config.toml), mirror first and conda-forge second
+so installs fall back when the mirror is down or lacks a package:
+
+[mirrors]
+"https://conda.anaconda.org/conda-forge" = ["oci://{{ include "nebari-oci-mirror.serviceHost" . }}/channel-mirrors/conda-forge", "https://conda.anaconda.org/conda-forge"]

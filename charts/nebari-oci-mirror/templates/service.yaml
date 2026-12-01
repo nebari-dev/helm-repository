@@ -1,0 +1,16 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "nebari-oci-mirror.fullname" . }}
+  labels:
+    {{- include "nebari-oci-mirror.labels" . | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "nebari-oci-mirror.selectorLabels" . | nindent 4 }}
+  # pixi's oci:// mirrors always use HTTPS on 443 and drop any port given.
+  ports:
+    - name: https
+      port: 443
+      targetPort: 5000
+      protocol: TCP

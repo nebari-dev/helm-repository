@@ -1,0 +1,117 @@
+{{- include "nebari-oci-mirror.validate" . }}
+{{- $fullname := include "nebari-oci-mirror.fullname" . }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $fullname }}
+  labels:
+    {{- include "nebari-oci-mirror.labels" . | nindent 4 }}
+spec:
+  # Exactly one replica, replaced with Recreate: Distribution's proxy TTL keeps its
+  # schedule in <storage root>/scheduler-state.json, and two instances sharing a
+  # storage location overwrite each other's (the filesystem PVC is also RWO).
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "nebari-oci-mirror.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "nebari-oci-mirror.selectorLabels" . | nindent 8 }}
+      annotations:
+        checksum/config: {{ include "nebari-oci-mirror.config" . | sha256sum }}
+    spec:
+      serviceAccountName: {{ include "nebari-oci-mirror.serviceAccountName" . }}
+      # The registry never calls the Kubernetes API. IRSA and EKS Pod Identity inject
+      # their own projected tokens, so this one is not needed.
+      automountServiceAccountToken: false
+      securityContext:
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: registry
+          image: {{ include "nebari-oci-mirror.image" . | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          # Record the certificate the process loads: registry reads it only at
+          # startup (registry/registry.go:280). The liveness probe compares this
+          # hash with the file on disk, so a renewed certificate restarts it.
+          command:
+            - /bin/sh
+            - -c
+            - sha256sum /etc/distribution/tls/tls.crt > /tmp/served-cert.sha256 && exec registry serve /etc/distribution/config.yml
+          ports:
+            - name: https
+              containerPort: 5000
+              protocol: TCP
+          startupProbe:
+            httpGet: {path: /v2/, port: 5000, scheme: HTTPS}
+            periodSeconds: 2
+            failureThreshold: 30
+          readinessProbe:
+            httpGet: {path: /v2/, port: 5000, scheme: HTTPS}
+            periodSeconds: 10
+          # The hash is taken before registry loads the certificate, so a renewal
+          # landing in that gap costs one extra restart, never a stale certificate.
+          livenessProbe:
+            exec:
+              command:
+                - /bin/sh
+                - -c
+                - sha256sum -c -s /tmp/served-cert.sha256 || { echo "serving certificate changed on disk since start; restarting to load it"; exit 1; }
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 3
+          securityContext:
+            {{- include "nebari-oci-mirror.containerSecurityContext" 65532 | nindent 12 }}
+          {{- if and (eq .Values.storage.type "s3") (eq .Values.storage.s3.auth "staticKeys") }}
+          # Static keys come from a Secret, never the ConfigMap. IRSA and Pod Identity
+          # need no env here: the AWS SDK's default chain finds their injected tokens.
+          env:
+            - name: REGISTRY_STORAGE_S3_ACCESSKEY
+              valueFrom:
+                secretKeyRef: {name: {{ .Values.storage.s3.existingSecret | quote }}, key: access-key}
+            - name: REGISTRY_STORAGE_S3_SECRETKEY
+              valueFrom:
+                secretKeyRef: {name: {{ .Values.storage.s3.existingSecret | quote }}, key: secret-key}
+          {{- end }}
+          {{- with .Values.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          volumeMounts:
+            - {name: config, mountPath: /etc/distribution/config.yml, subPath: config.yml, readOnly: true}
+            - {name: tls, mountPath: /etc/distribution/tls, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
+            - {name: data, mountPath: /var/lib/registry}
+      volumes:
+        - name: config
+          configMap:
+            name: {{ $fullname }}-config
+        - name: tls
+          secret:
+            secretName: {{ $fullname }}-tls
+        - name: tmp
+          emptyDir: {}
+        - name: data
+          {{- if eq .Values.storage.type "filesystem" }}
+          persistentVolumeClaim:
+            claimName: {{ default (printf "%s-data" $fullname) .Values.storage.filesystem.existingClaim }}
+          {{- else }}
+          emptyDir:
+            sizeLimit: 1Gi
+          {{- end }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}

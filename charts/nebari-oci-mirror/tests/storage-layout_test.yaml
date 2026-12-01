@@ -1,0 +1,25 @@
+suite: storage layout
+templates:
+  - templates/configmap.yaml
+release:
+  namespace: mirror
+tests:
+  - it: keeps release a under its own prefix
+    values: [s3-values.yaml]
+    release: {name: a}
+    asserts:
+      - matchRegex: {path: 'data["config.yml"]', pattern: '(?m)^    rootdirectory: "/mirror/a"$'}
+
+  - it: keeps release b under a different prefix
+    values: [s3-values.yaml]
+    release: {name: b}
+    asserts:
+      - matchRegex: {path: 'data["config.yml"]', pattern: '(?m)^    rootdirectory: "/mirror/b"$'}
+
+  - it: honours an explicit root directory
+    values: [s3-values.yaml]
+    release: {name: a}
+    set:
+      storage.s3.rootDirectory: /shared/team-x
+    asserts:
+      - matchRegex: {path: 'data["config.yml"]', pattern: '(?m)^    rootdirectory: "/shared/team-x"$'}
