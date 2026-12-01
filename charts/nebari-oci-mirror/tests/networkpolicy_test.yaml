@@ -1,0 +1,131 @@
+suite: networkpolicy
+templates:
+  - templates/networkpolicy.yaml
+release:
+  name: test
+  namespace: mirror
+tests:
+  - it: selects the registry pods and admits each caller on 5000
+    values: [required-values.yaml]
+    set:
+      callers: [{namespace: client-a}, {namespace: client-b}]
+    asserts:
+      - isKind: {of: NetworkPolicy}
+      - equal: {path: metadata.name, value: test-nebari-oci-mirror}
+      - equal:
+          path: spec.podSelector.matchLabels
+          value: {app.kubernetes.io/name: nebari-oci-mirror, app.kubernetes.io/instance: test}
+      - lengthEqual: {path: 'spec.ingress[0].from', count: 2}
+      - equal: {path: 'spec.ingress[0].ports', value: [{protocol: TCP, port: 5000}]}
+
+  - it: admits a whole namespace when podSelector is absent
+    values: [required-values.yaml]
+    set:
+      callers: [{namespace: client-a}]
+    asserts:
+      - equal:
+          path: 'spec.ingress[0].from[0]'
+          value: {namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: client-a}}}
+
+  - it: admits a whole namespace when podSelector is empty
+    values: [required-values.yaml]
+    set:
+      callers: [{namespace: client-a, podSelector: {}}]
+    asserts:
+      - equal:
+          path: 'spec.ingress[0].from[0]'
+          value: {namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: client-a}}}
+
+  - it: combines namespace and pod selectors in one peer
+    values: [required-values.yaml]
+    set:
+      callers: [{namespace: x, podSelector: {matchLabels: {app: y}}}]
+    asserts:
+      - equal:
+          path: 'spec.ingress[0].from[0]'
+          value:
+            namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: x}}
+            podSelector: {matchLabels: {app: y}}
+
+  - it: renders nothing when disabled, even with no callers
+    values: [required-values.yaml]
+    set:
+      networkPolicy.enabled: false
+      callers: []
+    asserts:
+      - hasDocuments: {count: 0}
+
+  - it: allows DNS and public 443 by default
+    values: [required-values.yaml]
+    set:
+      callers: [{namespace: client-a}]
+    asserts:
+      - contains: {path: spec.policyTypes, content: Egress}
+      - equal:
+          path: 'spec.egress[0]'
+          value:
+            to:
+              - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}
+                podSelector: {matchLabels: {k8s-app: kube-dns}}
+            ports: [{protocol: UDP, port: 53}, {protocol: TCP, port: 53}]
+      - equal:
+          path: 'spec.egress[1]'
+          value:
+            to:
+              - ipBlock: {cidr: 0.0.0.0/0, except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, 100.64.0.0/10]}
+            ports: [{protocol: TCP, port: 443}]
+      - lengthEqual: {path: spec.egress, count: 2}
+
+  - it: drops the upstream rule when no CIDRs are listed
+    values: [required-values.yaml]
+    set:
+      callers: [{namespace: client-a}]
+      networkPolicy.egress.upstreamCIDRs: []
+    asserts:
+      - lengthEqual: {path: spec.egress, count: 1}
+
+  - it: allows the EKS Pod Identity agent only for podIdentity
+    values: [s3-values.yaml]
+    set:
+      callers: [{namespace: client-a}]
+      storage.s3.auth: podIdentity
+    asserts:
+      - contains:
+          path: spec.egress
+          content:
+            to: [{ipBlock: {cidr: 169.254.170.23/32}}, {ipBlock: {cidr: "fd00:ec2::23/128"}}]
+            ports: [{protocol: TCP, port: 80}]
+
+  - it: does not allow the Pod Identity agent for irsa
+    values: [s3-values.yaml]
+    set:
+      callers: [{namespace: client-a}]
+    asserts:
+      - notContains:
+          path: spec.egress
+          content:
+            to: [{ipBlock: {cidr: 169.254.170.23/32}}, {ipBlock: {cidr: "fd00:ec2::23/128"}}]
+            ports: [{protocol: TCP, port: 80}]
+
+  - it: appends extra egress rules verbatim
+    values: [required-values.yaml]
+    set:
+      callers: [{namespace: client-a}]
+      networkPolicy.egress.extra:
+        - to: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: s3}}}]
+          ports: [{protocol: TCP, port: 8333}]
+    asserts:
+      - equal:
+          path: 'spec.egress[2]'
+          value:
+            to: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: s3}}}]
+            ports: [{protocol: TCP, port: 8333}]
+
+  - it: leaves egress open when egress is disabled
+    values: [required-values.yaml]
+    set:
+      callers: [{namespace: client-a}]
+      networkPolicy.egress.enabled: false
+    asserts:
+      - equal: {path: spec.policyTypes, value: [Ingress]}
+      - notExists: {path: spec.egress}

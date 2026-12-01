@@ -1,0 +1,4 @@
+storage:
+  type: filesystem
+callers:
+  - namespace: caller-ns

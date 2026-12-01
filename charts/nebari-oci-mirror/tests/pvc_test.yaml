@@ -1,0 +1,28 @@
+suite: pvc
+templates:
+  - templates/pvc.yaml
+release:
+  name: test
+  namespace: mirror
+tests:
+  - it: renders a 50Gi claim for filesystem storage
+    values: [required-values.yaml]
+    asserts:
+      - equal: {path: metadata.name, value: test-nebari-oci-mirror-data}
+      - equal: {path: spec.resources.requests.storage, value: 50Gi}
+      - equal: {path: spec.accessModes, value: [ReadWriteOnce]}
+      - notExists: {path: spec.storageClassName}
+
+  - it: sets the storage class when given
+    values: [required-values.yaml]
+    set:
+      storage.filesystem.storageClassName: fast
+    asserts:
+      - equal: {path: spec.storageClassName, value: fast}
+
+  - it: renders nothing with an existing claim
+    values: [required-values.yaml]
+    set:
+      storage.filesystem.existingClaim: shared-cache
+    asserts:
+      - hasDocuments: {count: 0}

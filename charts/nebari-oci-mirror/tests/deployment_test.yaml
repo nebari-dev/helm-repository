@@ -1,0 +1,242 @@
+suite: deployment
+templates:
+  - templates/deployment.yaml
+  - templates/configmap.yaml
+release:
+  name: test
+  namespace: mirror
+tests:
+  - it: runs exactly one replica with Recreate
+    template: templates/deployment.yaml
+    values: [required-values.yaml]
+    asserts:
+      - equal: {path: spec.replicas, value: 1}
+      - equal: {path: spec.strategy.type, value: Recreate}
+
+  - it: pins the registry image by tag and digest
+    template: templates/deployment.yaml
+    values: [required-values.yaml]
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.containers[0].image
+          pattern: ^docker\.io/library/registry:3\.1\.2@sha256:[0-9a-f]{64}$
+
+  - it: listens on 5000 and runs the cert-recording wrapper
+    template: templates/deployment.yaml
+    values: [required-values.yaml]
+    asserts:
+      - equal: {path: "spec.template.spec.containers[0].ports[0].containerPort", value: 5000}
+      - equal:
+          path: spec.template.spec.containers[0].command
+          value:
+            - /bin/sh
+            - -c
+            - sha256sum /etc/distribution/tls/tls.crt > /tmp/served-cert.sha256 && exec registry serve /etc/distribution/config.yml
+
+  - it: applies the restricted security context
+    template: templates/deployment.yaml
+    values: [required-values.yaml]
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].securityContext
+          value:
+            runAsNonRoot: true
+            runAsUser: 65532
+            runAsGroup: 65532
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+            seccompProfile: {type: RuntimeDefault}
+      - equal: {path: spec.template.spec.securityContext.fsGroup, value: 65532}
+
+  - it: mounts config, tls, tmp and the filesystem PVC
+    template: templates/deployment.yaml
+    values: [required-values.yaml]
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content: {name: config, mountPath: /etc/distribution/config.yml, subPath: config.yml, readOnly: true}
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content: {name: tls, mountPath: /etc/distribution/tls, readOnly: true}
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content: {name: tmp, mountPath: /tmp}
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content: {name: data, mountPath: /var/lib/registry}
+      - contains:
+          path: spec.template.spec.volumes
+          content: {name: tls, secret: {secretName: test-nebari-oci-mirror-tls}}
+      - contains:
+          path: spec.template.spec.volumes
+          content: {name: config, configMap: {name: test-nebari-oci-mirror-config}}
+      - contains:
+          path: spec.template.spec.volumes
+          content: {name: data, persistentVolumeClaim: {claimName: test-nebari-oci-mirror-data}}
+
+  - it: uses an existing claim when one is given
+    template: templates/deployment.yaml
+    values: [required-values.yaml]
+    set:
+      storage.filesystem.existingClaim: shared-cache
+    asserts:
+      - contains:
+          path: spec.template.spec.volumes
+          content: {name: data, persistentVolumeClaim: {claimName: shared-cache}}
+
+  - it: probes /v2/ over HTTPS for readiness and startup
+    template: templates/deployment.yaml
+    values: [required-values.yaml]
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].readinessProbe.httpGet
+          value: {path: /v2/, port: 5000, scheme: HTTPS}
+      - equal:
+          path: spec.template.spec.containers[0].startupProbe.httpGet
+          value: {path: /v2/, port: 5000, scheme: HTTPS}
+
+  - it: carries a config checksum so config changes roll the pod
+    template: templates/deployment.yaml
+    values: [required-values.yaml]
+    asserts:
+      - matchRegex:
+          path: spec.template.metadata.annotations["checksum/config"]
+          pattern: ^[0-9a-f]{64}$
+
+  - it: uses the release ServiceAccount
+    template: templates/deployment.yaml
+    values: [required-values.yaml]
+    asserts:
+      - equal: {path: spec.template.spec.serviceAccountName, value: test-nebari-oci-mirror}
+
+
+  - it: does not mount a Kubernetes API token
+    template: templates/deployment.yaml
+    values: [required-values.yaml]
+    asserts:
+      - equal: {path: spec.template.spec.automountServiceAccountToken, value: false}
+
+  - it: renders a digest-only image without an empty tag
+    template: templates/deployment.yaml
+    values: [required-values.yaml]
+    set:
+      image.tag: ""
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.containers[0].image
+          pattern: ^docker\.io/library/registry@sha256:[0-9a-f]{64}$
+
+  - it: reads static S3 keys from the existing Secret
+    template: templates/deployment.yaml
+    values: [s3-values.yaml]
+    set:
+      storage.s3.auth: staticKeys
+      storage.s3.existingSecret: s3-keys
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: REGISTRY_STORAGE_S3_ACCESSKEY, valueFrom: {secretKeyRef: {name: s3-keys, key: access-key}}}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: REGISTRY_STORAGE_S3_SECRETKEY, valueFrom: {secretKeyRef: {name: s3-keys, key: secret-key}}}
+
+  - it: passes no keys for irsa or podIdentity
+    template: templates/deployment.yaml
+    values: [s3-values.yaml]
+    asserts:
+      - notExists: {path: 'spec.template.spec.containers[0].env'}
+
+  - it: uses a small emptyDir for s3 storage
+    template: templates/deployment.yaml
+    values: [s3-values.yaml]
+    asserts:
+      - contains:
+          path: spec.template.spec.volumes
+          content: {name: data, emptyDir: {sizeLimit: 1Gi}}
+
+  - it: requires a bucket for s3
+    template: templates/deployment.yaml
+    set:
+      storage.type: s3
+    asserts:
+      - failedTemplate:
+          errorPattern: storage.s3.bucket is required
+
+  - it: requires the keys Secret for staticKeys
+    template: templates/deployment.yaml
+    values: [s3-values.yaml]
+    set:
+      storage.s3.auth: staticKeys
+    asserts:
+      - failedTemplate:
+          errorPattern: storage.s3.existingSecret is required
+
+  - it: runs only the registry container on filesystem storage
+    template: templates/deployment.yaml
+    values: [required-values.yaml]
+    asserts:
+      - lengthEqual: {path: spec.template.spec.containers, count: 1}
+
+  - it: runs only the registry container on s3 storage
+    template: templates/deployment.yaml
+    values: [s3-values.yaml]
+    asserts:
+      - lengthEqual: {path: spec.template.spec.containers, count: 1}
+
+  - it: requires a region without a custom endpoint
+    template: templates/deployment.yaml
+    values: [s3-values.yaml]
+    set:
+      storage.s3.region: ""
+    asserts:
+      - failedTemplate:
+          errorPattern: storage.s3.region is required
+
+  - it: requires a region even with a custom endpoint
+    # aws-sdk-go v1 signs with the configured region when an endpoint is set, and
+    # fails every request with MissingRegion when it is empty.
+    template: templates/deployment.yaml
+    values: [s3-values.yaml]
+    set:
+      storage.s3.region: ""
+      storage.s3.regionEndpoint: http://s3.example:8333
+    asserts:
+      - failedTemplate:
+          errorPattern: storage.s3.region is required
+
+
+  - it: requires at least one caller while the NetworkPolicy is on
+    template: templates/deployment.yaml
+    values: [required-values.yaml]
+    set:
+      networkPolicy.enabled: true
+      callers: []
+    asserts:
+      - failedTemplate:
+          errorPattern: callers is required
+
+  - it: needs no callers when the NetworkPolicy is off
+    template: templates/deployment.yaml
+    values: [required-values.yaml]
+    set:
+      networkPolicy.enabled: false
+      callers: []
+    asserts:
+      - hasDocuments: {count: 1}
+
+  - it: restarts the registry when the certificate on disk changes
+    template: templates/deployment.yaml
+    values: [required-values.yaml]
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].livenessProbe
+          value:
+            exec:
+              command:
+                - /bin/sh
+                - -c
+                - sha256sum -c -s /tmp/served-cert.sha256 || { echo "serving certificate changed on disk since start; restarting to load it"; exit 1; }
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 3

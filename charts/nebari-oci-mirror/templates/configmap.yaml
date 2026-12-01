@@ -1,0 +1,9 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "nebari-oci-mirror.fullname" . }}-config
+  labels:
+    {{- include "nebari-oci-mirror.labels" . | nindent 4 }}
+data:
+  config.yml: |
+    {{- include "nebari-oci-mirror.config" . | nindent 4 }}

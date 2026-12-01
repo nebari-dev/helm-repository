@@ -1,0 +1,76 @@
+{{- if .Values.networkPolicy.enabled }}
+{{- $egress := .Values.networkPolicy.egress }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "nebari-oci-mirror.fullname" . }}
+  labels:
+    {{- include "nebari-oci-mirror.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "nebari-oci-mirror.selectorLabels" . | nindent 6 }}
+  policyTypes:
+    - Ingress
+    {{- if $egress.enabled }}
+    - Egress
+    {{- end }}
+  ingress:
+    # The Service's 443 targets the pod's 5000; policies match the pod port.
+    - from:
+        {{- range .Values.callers }}
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .namespace | quote }}
+          {{- with .podSelector }}
+          podSelector:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+        {{- end }}
+      ports:
+        - protocol: TCP
+          port: 5000
+  {{- if $egress.enabled }}
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    {{- with $egress.upstreamCIDRs }}
+    # The upstream registry, the host it redirects blob downloads to (for ghcr.io:
+    # pkg-containers.githubusercontent.com, in GitHub's "web" meta ranges, not
+    # "packages") and public S3 endpoints. NetworkPolicy cannot name hosts; a
+    # narrowed list must cover all three or blob fetches time out.
+    - to:
+        {{- range . }}
+        - ipBlock:
+            {{- toYaml . | nindent 12 }}
+        {{- end }}
+      ports:
+        - protocol: TCP
+          port: 443
+    {{- end }}
+    {{- if and (eq .Values.storage.type "s3") (eq .Values.storage.s3.auth "podIdentity") }}
+    # EKS Pod Identity agent, IPv4 and IPv6 (link-local, excluded from the CIDRs above).
+    - to:
+        - ipBlock:
+            cidr: 169.254.170.23/32
+        - ipBlock:
+            cidr: fd00:ec2::23/128
+      ports:
+        - protocol: TCP
+          port: 80
+    {{- end }}
+    {{- with $egress.extra }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+  {{- end }}
+{{- end }}

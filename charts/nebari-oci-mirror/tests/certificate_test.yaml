@@ -1,0 +1,37 @@
+suite: certificate
+templates:
+  - templates/certificate.yaml
+release:
+  name: test
+  namespace: mirror
+tests:
+  - it: is issued by nebari-ca-issuer into the tls Secret
+    values: [required-values.yaml]
+    asserts:
+      - isKind: {of: Certificate}
+      - equal: {path: spec.issuerRef, value: {name: nebari-ca-issuer, kind: ClusterIssuer, group: cert-manager.io}}
+      - equal: {path: spec.secretName, value: test-nebari-oci-mirror-tls}
+
+  - it: names only the Service DNS names, never an IP
+    values: [required-values.yaml]
+    asserts:
+      - equal:
+          path: spec.dnsNames
+          value: [test-nebari-oci-mirror.mirror.svc, test-nebari-oci-mirror.mirror.svc.cluster.local]
+      - notExists: {path: spec.ipAddresses}
+
+  - it: matches the Service name for long release names
+    values: [required-values.yaml]
+    release:
+      name: mirror-for-the-data-science-team-in-region-us-east-1
+    asserts:
+      - equal:
+          path: spec.dnsNames[0]
+          value: mirror-for-the-data-science-team-in-region-us-east-1-nebari-oci.mirror.svc
+
+  - it: takes a different issuer from values
+    values: [required-values.yaml]
+    set:
+      tls.issuer: {name: other, kind: Issuer}
+    asserts:
+      - equal: {path: spec.issuerRef, value: {name: other, kind: Issuer, group: cert-manager.io}}

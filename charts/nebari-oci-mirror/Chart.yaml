@@ -1,0 +1,6 @@
+apiVersion: v2
+name: nebari-oci-mirror
+description: Read-only pull-through OCI registry mirror (CNCF Distribution in proxy mode) for Nebari, used as a conda-forge mirror by pixi
+type: application
+version: 0.1.0-alpha.1
+appVersion: "3.1.2"

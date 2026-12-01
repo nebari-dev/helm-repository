@@ -1,0 +1,85 @@
+suite: configmap
+templates:
+  - templates/configmap.yaml
+release:
+  name: test
+  namespace: mirror
+tests:
+  - it: is named after the release
+    values: [required-values.yaml]
+    asserts:
+      - equal: {path: metadata.name, value: test-nebari-oci-mirror-config}
+
+  - it: serves TLS on 5000 from the mounted certificate
+    values: [required-values.yaml]
+    asserts:
+      - matchRegex: {path: 'data["config.yml"]', pattern: '(?m)^  addr: :5000$'}
+      - matchRegex: {path: 'data["config.yml"]', pattern: '(?m)^    certificate: /etc/distribution/tls/tls\.crt$'}
+      - matchRegex: {path: 'data["config.yml"]', pattern: '(?m)^    key: /etc/distribution/tls/tls\.key$'}
+
+  - it: proxies the default upstream with a 7-day ttl
+    values: [required-values.yaml]
+    asserts:
+      - matchRegex: {path: 'data["config.yml"]', pattern: '(?m)^  remoteurl: "https://ghcr\.io"$'}
+      - matchRegex: {path: 'data["config.yml"]', pattern: '(?m)^  ttl: "168h"$'}
+
+  - it: takes the upstream and ttl from values
+    values: [required-values.yaml]
+    set:
+      upstream.url: https://quay.io
+      cache.ttl: "24h"
+    asserts:
+      - matchRegex: {path: 'data["config.yml"]', pattern: '(?m)^  remoteurl: "https://quay\.io"$'}
+      - matchRegex: {path: 'data["config.yml"]', pattern: '(?m)^  ttl: "24h"$'}
+
+  - it: configures no blob descriptor cache, so deleted data is re-fetched
+    values: [required-values.yaml]
+    asserts:
+      - notMatchRegex: {path: 'data["config.yml"]', pattern: '(?m)^  cache:'}
+      - notMatchRegex: {path: 'data["config.yml"]', pattern: 'blobdescriptor'}
+
+  - it: enables storage deletes for ttl expiry, disables redirects and uses filesystem storage
+    values: [required-values.yaml]
+    asserts:
+      - matchRegex: {path: 'data["config.yml"]', pattern: '(?m)^  delete:\n    enabled: true$'}
+      - matchRegex: {path: 'data["config.yml"]', pattern: '(?m)^  redirect:\n    disable: true$'}
+      - matchRegex: {path: 'data["config.yml"]', pattern: '(?m)^  filesystem:\n    rootdirectory: /var/lib/registry$'}
+
+  - it: configures no http secret
+    values: [required-values.yaml]
+    asserts:
+      - notMatchRegex: {path: 'data["config.yml"]', pattern: 'secret:'}
+
+  - it: quotes the upstream url
+    values: [required-values.yaml]
+    asserts:
+      - matchRegex: {path: 'data["config.yml"]', pattern: '(?m)^  remoteurl: "https://ghcr\.io"$'}
+
+  - it: configures the s3 driver under the default root directory
+    values: [s3-values.yaml]
+    asserts:
+      - matchRegex: {path: 'data["config.yml"]', pattern: '(?m)^  s3:\n    bucket: "mirror-cache"\n    forcepathstyle: false\n    region: "eu-central-1"\n    rootdirectory: "/mirror/test"$'}
+
+  - it: sets the region endpoint and path style for S3-compatible stores
+    values: [s3-values.yaml]
+    set:
+      storage.s3.regionEndpoint: https://fsn1.your-objectstorage.com
+      storage.s3.forcePathStyle: true
+    asserts:
+      - matchRegex: {path: 'data["config.yml"]', pattern: '(?m)^    forcepathstyle: true$'}
+      - matchRegex: {path: 'data["config.yml"]', pattern: '(?m)^    regionendpoint: "https://fsn1\.your-objectstorage\.com"$'}
+
+  - it: never writes S3 keys into the config
+    values: [s3-values.yaml]
+    set:
+      storage.s3.auth: staticKeys
+      storage.s3.existingSecret: s3-keys
+    asserts:
+      - notMatchRegex: {path: 'data["config.yml"]', pattern: '(?i)accesskey|secretkey'}
+
+  - it: shuts down gracefully on SIGTERM so the ttl schedule is saved
+    # Without draintimeout the registry installs no SIGTERM handler and the TTL
+    # scheduler never writes its final state (registry/registry.go:324-326).
+    values: [required-values.yaml]
+    asserts:
+      - matchRegex: {path: 'data["config.yml"]', pattern: '(?m)^  draintimeout: 10s$'}

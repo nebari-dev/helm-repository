@@ -1,0 +1,87 @@
+suite: values schema
+templates:
+  - templates/configmap.yaml
+tests:
+  - it: renders with the required values
+    values: [required-values.yaml]
+    asserts:
+      - hasDocuments: {count: 1}
+
+  - it: rejects an unknown top-level key
+    values: [required-values.yaml]
+    set:
+      replicas: 2
+    asserts:
+      - failedTemplate: {}
+
+  - it: rejects the removed cache.cleanup
+    values: [required-values.yaml]
+    set:
+      cache.cleanup.maxAgeMinutes: 60
+    asserts:
+      - failedTemplate: {}
+
+  - it: rejects a bare-number ttl
+    values: [required-values.yaml]
+    set:
+      cache.ttl: 0
+    asserts:
+      - failedTemplate: {}
+
+  - it: accepts "0" as a ttl (never expire)
+    values: [required-values.yaml]
+    set:
+      cache.ttl: "0"
+    asserts:
+      - hasDocuments: {count: 1}
+
+  - it: rejects a ttl in days
+    values: [required-values.yaml]
+    set:
+      cache.ttl: 7d
+    asserts:
+      - failedTemplate: {}
+
+  - it: rejects an unknown storage type
+    values: [required-values.yaml]
+    set:
+      storage.type: gcs
+    asserts:
+      - failedTemplate: {}
+
+  - it: rejects a root directory without a leading slash
+    values: [s3-values.yaml]
+    set:
+      storage.s3.rootDirectory: foo
+    asserts:
+      - failedTemplate: {}
+
+  - it: rejects a root directory with a trailing slash
+    values: [s3-values.yaml]
+    set:
+      storage.s3.rootDirectory: /foo/
+    asserts:
+      - failedTemplate: {}
+
+  - it: accepts an absolute root directory
+    values: [s3-values.yaml]
+    set:
+      storage.s3.rootDirectory: /foo
+    asserts:
+      - hasDocuments: {count: 1}
+
+  - it: rejects a caller podSelector written as a bare label map
+    # It must be a LabelSelector (matchLabels/matchExpressions); a stray key
+    # dropped by a client would leave {} and admit the whole namespace.
+    values: [required-values.yaml]
+    set:
+      callers: [{namespace: javo, podSelector: {app.kubernetes.io/name: javo}}]
+    asserts:
+      - failedTemplate: {}
+
+  - it: accepts a caller podSelector with matchLabels
+    values: [required-values.yaml]
+    set:
+      callers: [{namespace: javo, podSelector: {matchLabels: {app.kubernetes.io/name: javo}}}]
+    asserts:
+      - hasDocuments: {count: 1}

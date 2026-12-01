@@ -1,0 +1,22 @@
+suite: service
+templates:
+  - templates/service.yaml
+release:
+  name: test
+  namespace: mirror
+tests:
+  - it: serves https on 443 to the pod's 5000
+    values: [required-values.yaml]
+    asserts:
+      - equal: {path: metadata.name, value: test-nebari-oci-mirror}
+      - equal: {path: spec.type, value: ClusterIP}
+      - equal:
+          path: spec.ports
+          value: [{name: https, port: 443, targetPort: 5000, protocol: TCP}]
+
+  - it: keeps the truncated fullname for long release names
+    values: [required-values.yaml]
+    release:
+      name: mirror-for-the-data-science-team-in-region-us-east-1
+    asserts:
+      - equal: {path: metadata.name, value: mirror-for-the-data-science-team-in-region-us-east-1-nebari-oci}

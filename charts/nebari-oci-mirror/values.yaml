@@ -1,0 +1,75 @@
+# Distribution (CNCF registry) in proxy mode, pinned by digest.
+image:
+  repository: docker.io/library/registry
+  tag: "3.1.2"
+  digest: sha256:82f6ff4a7f982960c8aa51617fea3aabc485df6e55cce80d22deb1de36f1bc3c
+  pullPolicy: IfNotPresent
+
+# The one upstream registry this release mirrors. A second upstream is a second release.
+upstream:
+  url: https://ghcr.io
+
+cache:
+  # How long a blob is kept after it was fetched from upstream, as a quoted Go
+  # duration ("168h", "30m"); then Distribution deletes its data, and the next
+  # request fetches it again. Local hits do not extend it. "0" never expires.
+  # Tags (repodata.json:latest) are always re-checked upstream.
+  ttl: "168h"
+
+storage:
+  # s3 or filesystem. Each release needs its own storage location.
+  type: s3
+  s3:
+    bucket: ""
+    region: ""
+    # Endpoint for S3-compatible stores (Hetzner, SeaweedFS, ...). Empty for AWS.
+    regionEndpoint: ""
+    forcePathStyle: false
+    # Prefix inside the bucket. Empty means /<namespace>/<release>.
+    rootDirectory: ""
+    # irsa | podIdentity | staticKeys
+    auth: irsa
+    # staticKeys only: Secret with keys access-key and secret-key.
+    existingSecret: ""
+  filesystem:
+    size: 50Gi
+    storageClassName: ""
+    # Use an existing PVC instead of creating one.
+    existingClaim: ""
+
+tls:
+  # cert-manager issuer for the serving certificate. NIC provides nebari-ca-issuer.
+  issuer:
+    name: nebari-ca-issuer
+    kind: ClusterIssuer
+
+# Namespaces (and optionally pods) allowed to reach the mirror.
+# - namespace: javo-apps
+#   podSelector:             # optional LabelSelector; absent or {} admits every pod
+#     matchLabels: {app.kubernetes.io/name: javo-gateway}
+callers: []
+
+networkPolicy:
+  enabled: true
+  egress:
+    enabled: true
+    # TCP 443 destinations: the upstream, the host it redirects blob downloads to
+    # (ghcr.io sends them to pkg-containers.githubusercontent.com, which is in
+    # GitHub's "web" meta ranges, not "packages"), and public S3 endpoints.
+    # Private, link-local and CGNAT ranges are excluded.
+    upstreamCIDRs:
+      - cidr: 0.0.0.0/0
+        except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, 100.64.0.0/10]
+    # Egress rules appended verbatim. Needed for anything on a private address:
+    # an STS or S3 VPC interface endpoint with private DNS (IRSA calls STS),
+    # an S3-compatible store on a private IP, an HTTPS proxy.
+    extra: []
+
+serviceAccount:
+  # For IRSA: eks.amazonaws.com/role-arn. Pod Identity needs no annotation.
+  annotations: {}
+
+resources: {}
+nodeSelector: {}
+tolerations: []
+affinity: {}
