@@ -77,6 +77,14 @@ seed:
 #   else                                        -> auth.oidc.* (self-managed OIDC)
 auth:
   devMode: false
+  # Baseline role granted to any authenticated user who has no membership yet:
+  # "" (deny, the default), viewer, publisher, or admin. Setting it means anyone
+  # the identity provider admits gets this role in seed.orgSlug, so the realm
+  # becomes the access boundary. It also makes removing a member a demotion
+  # rather than a revocation - the user is re-provisioned at this role on their
+  # next request - so revoke access in the identity provider instead. Requires
+  # seed.orgSlug; the server refuses to start without it.
+  defaultRole: ""
   oidc:
     issuerUrl: ""
     clientId: ""
@@ -110,8 +118,27 @@ nebariapp:
       - profile
       - email
 
+# CA bundle for outbound TLS, e.g. an OIDC issuer whose certificate is signed by
+# a private CA. Leave configMapName empty (the default) to use the image's own
+# trust store, which renders exactly as it did before this block existed.
+#
+# The ConfigMap must carry a COMPLETE bundle - public roots plus the private CA.
+# The pod consumes it via SSL_CERT_FILE, which REPLACES Go's default CA pool
+# rather than extending it, so a CA-only file breaks TLS to anything publicly
+# signed. On a Nebari cluster with `trust_bundle` configured, NIC projects a
+# ready-made `nebari-trust-bundle` ConfigMap (key `ca-certificates.crt`,
+# public roots included) into every namespace - point this at that.
+trustBundle:
+  configMapName: ""
+  key: ca-certificates.crt
+
 # MCP endpoint. Enabled by default; mounts only when a public URL is derivable
 # (mcp.publicUrl, else https://<nebariapp.hostname> when nebariapp.enabled).
 mcp:
   enabled: true
   publicUrl: ""
+  # The audience an MCP token must carry (OIDC_MCP_AUDIENCE). Empty means
+  # <public url>/mcp. Set it when tokens come with another audience, such as
+  # a Keycloak client id ("frames") that a token exchange asks for; clients
+  # that reach /mcp directly then need tokens with this audience too.
+  audience: ""

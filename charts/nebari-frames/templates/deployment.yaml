@@ -47,6 +47,10 @@ spec:
             - name: FRAMES_PUBLIC_URL
               value: {{ $mcpURL | quote }}
             {{- end }}
+            {{- with .Values.mcp.audience }}
+            - name: OIDC_MCP_AUDIENCE
+              value: {{ . | quote }}
+            {{- end }}
             {{- end }}
             {{- if include "nebari-frames.hasBranding" . }}
             - name: BRANDING_CONFIG_FILE
@@ -61,6 +65,14 @@ spec:
             {{- if .Values.seed.adminEmail }}
             - name: SEED_ADMIN_EMAIL
               value: {{ .Values.seed.adminEmail | quote }}
+            {{- end }}
+            {{- if .Values.auth.defaultRole }}
+            - name: FRAMES_DEFAULT_ROLE
+              value: {{ .Values.auth.defaultRole | quote }}
+            {{- /* The backend also enforces this, but failing here turns a
+                   crash-looping pod into an install-time error. Assigned to a
+                   throwaway so `required` emits nothing into the manifest. */}}
+            {{- $_ := required "auth.defaultRole requires seed.orgSlug: the baseline role needs an organization to grant access to" .Values.seed.orgSlug }}
             {{- end }}
             {{- if and .Values.nebariapp.enabled .Values.nebariapp.auth.enabled }}
             - name: OIDC_ISSUER_URL
@@ -91,6 +103,10 @@ spec:
               value: {{ .Values.auth.oidc.deviceClientId | quote }}
             {{- end }}
             {{- end }}
+            {{- if .Values.trustBundle.configMapName }}
+            - name: SSL_CERT_FILE
+              value: {{ include "nebari-frames.trustBundleFilePath" . | quote }}
+            {{- end }}
           livenessProbe:
             httpGet:
               path: /healthz
@@ -108,7 +124,7 @@ spec:
               path: /readyz
               port: http
             periodSeconds: 10
-          {{- if or .Values.persistence.enabled (include "nebari-frames.hasBranding" .) }}
+          {{- if include "nebari-frames.hasVolumes" . }}
           volumeMounts:
             {{- if .Values.persistence.enabled }}
             - name: data
@@ -119,10 +135,15 @@ spec:
               mountPath: {{ include "nebari-frames.configMountPath" . | quote }}
               readOnly: true
             {{- end }}
+            {{- if .Values.trustBundle.configMapName }}
+            - name: trust-bundle
+              mountPath: {{ include "nebari-frames.trustBundleMountPath" . | quote }}
+              readOnly: true
+            {{- end }}
           {{- end }}
           resources:
             {{- toYaml .Values.resources | nindent 12 }}
-      {{- if or .Values.persistence.enabled (include "nebari-frames.hasBranding" .) }}
+      {{- if include "nebari-frames.hasVolumes" . }}
       volumes:
         {{- if .Values.persistence.enabled }}
         - name: data
@@ -133,5 +154,15 @@ spec:
         - name: config
           configMap:
             name: {{ include "nebari-frames.configMapName" . }}
+        {{- end }}
+        {{- if .Values.trustBundle.configMapName }}
+        - name: trust-bundle
+          configMap:
+            name: {{ .Values.trustBundle.configMapName | quote }}
+            {{- /* Project only the configured key, so an unrelated entry in
+                   the ConfigMap cannot appear alongside the bundle. */}}
+            items:
+              - key: {{ .Values.trustBundle.key | quote }}
+                path: {{ .Values.trustBundle.key | quote }}
         {{- end }}
       {{- end }}
