@@ -88,6 +88,15 @@ for mode_out in DEFAULT_OUT DIST_OUT; do
   done
 done
 
+# --- StatefulSet claim templates name their apiVersion and kind ---
+# The API server adds both to a stored claim template. Argo CD's server-side
+# apply diff does not add them back to the rendered one, so a template
+# without them shows its StatefulSet OutOfSync forever.
+for mode_out in DEFAULT_OUT DIST_OUT; do
+  missing="$(yq -N 'select(.kind == "StatefulSet") | select([.spec.volumeClaimTemplates[]? | select(.apiVersion != "v1" or .kind != "PersistentVolumeClaim")] | length > 0) | .metadata.name' <<<"${!mode_out}")"
+  [ -z "$missing" ] || fail "${mode_out}: volumeClaimTemplates must set apiVersion v1 and kind PersistentVolumeClaim in: ${missing//$'\n'/, }"
+done
+
 echo "== rendering with all Mimir disabled =="
 NO_MIMIR_OUT="$(helm template test "$CHART" --namespace default --set nebariapp.enabled=false \
   --set mimir.enabled=false)"
