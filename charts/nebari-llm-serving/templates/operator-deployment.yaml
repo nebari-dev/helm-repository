@@ -39,11 +39,17 @@ spec:
             - name: LLM_OIDC_ISSUER_URL
               valueFrom:
                 secretKeyRef:
-                  name: {{ .Values.auth.oidc.existingSecret | default (printf "%s-oidc-client" (include "nebari-llm-serving.fullname" .)) }}
+                  name: {{ .Values.auth.oidc.existingSecret | default (printf "%s-oidc-client" (include "nebari-llm-serving.keyManagerNebariAppName" .)) }}
                   key: issuer-url
+            {{- end }}
+            {{- if .Values.auth.oidc.jwksURL }}
+            - name: LLM_OIDC_JWKS_URL
+              value: {{ .Values.auth.oidc.jwksURL | quote }}
             {{- end }}
             - name: LLM_OIDC_GROUPS_CLAIM
               value: {{ .Values.auth.oidc.groupsClaim | quote }}
+            - name: LLM_OIDC_GROUPS_CLAIM_FORM
+              value: {{ .Values.auth.oidc.groupsClaimForm | quote }}
             - name: LLM_DEFAULT_SERVING_IMAGE
               value: {{ .Values.defaults.serving.image | quote }}
             - name: LLM_DEFAULT_EPP_IMAGE
@@ -58,6 +64,10 @@ spec:
               value: {{ .Values.platform.tls.secretName | default "" | quote }}
             - name: LLM_MANAGE_SHARED_LISTENERS
               value: {{ .Values.platform.gateway.manageSharedListeners | quote }}
+            {{- if .Values.usage.enabled }}
+            - name: LLM_USAGE_METERING_ENABLED
+              value: "true"
+            {{- end }}
             - name: ENABLE_WEBHOOKS
               value: "true"
             # POD_NAMESPACE feeds the validating webhook's same-namespace

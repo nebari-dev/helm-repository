@@ -1,0 +1,121 @@
+{{/*
+OpenMeter's meters, as its config file below holds them. OpenMeter
+v1.0.0-beta.234 only creates a config meter that is missing; one already
+stored must equal the config or the API refuses to start ("group by
+mismatch"). So the pre-upgrade meters Job (meters-hook.yaml) gets these too,
+and adds new groupBy keys to the stored meters before the new config rolls
+out. Only add groupBy keys here: removing or changing one, or changing
+anything else, makes that Job fail the upgrade.
+
+meters.tagDimensions adds surface, agent, instance and subject to both
+meters and renders that Job; off, the meters keep their earlier groupBy and
+there is no Job. Without the Job nothing adds keys to the stored meters, so
+a key added here outside tagDimensions makes OpenMeter refuse to start.
+*/}}
+{{- define "om.meters" -}}
+meters:
+  - slug: llm_tokens
+    description: LLM tokens per model and token type
+    eventType: llm.tokens
+    aggregation: SUM
+    valueProperty: $.tokens
+    groupBy:
+      model: $.model
+      model_resource: $.model_resource
+      token_type: $.token_type
+      access_path: $.access_path
+      user: $.user
+      team: $.team
+      api_key: $.api_key
+      {{- if .Values.meters.tagDimensions }}
+      surface: $.surface
+      agent: $.agent
+      instance: $.instance
+      subject: $.subject
+      {{- end }}
+  - slug: llm_requests
+    description: LLM requests, including those with no token counts
+    eventType: llm.request
+    aggregation: COUNT
+    groupBy:
+      model: $.model
+      model_resource: $.model_resource
+      usage_reported: $.usage_reported
+      response_code: $.response_code
+      access_path: $.access_path
+      user: $.user
+      team: $.team
+      api_key: $.api_key
+      {{- if .Values.meters.tagDimensions }}
+      surface: $.surface
+      agent: $.agent
+      instance: $.instance
+      subject: $.subject
+      {{- end }}
+{{- end -}}
+
+{{- $sink := .Values.openmeter.sinkWorker -}}
+{{- $maxCommitWait := include "om.duration" (dict "key" "openmeter.sinkWorker.maxCommitWait" "value" $sink.maxCommitWait) -}}
+{{- $namespaceRefetch := include "om.duration" (dict "key" "openmeter.sinkWorker.namespaceRefetch" "value" $sink.namespaceRefetch) -}}
+{{- $namespaceRefetchTimeout := include "om.duration" (dict "key" "openmeter.sinkWorker.namespaceRefetchTimeout" "value" $sink.namespaceRefetchTimeout) -}}
+{{- $dedupeExpiration := include "om.duration" (dict "key" "openmeter.dedupeExpiration" "value" .Values.openmeter.dedupeExpiration) -}}
+{{- /* OpenMeter rejects this at startup and the sink worker crash-loops. */ -}}
+{{- if gt (include "om.durationSeconds" $sink.namespaceRefetchTimeout | float64) (include "om.durationSeconds" $sink.namespaceRefetch | float64) -}}
+{{- fail (printf "openmeter.sinkWorker.namespaceRefetchTimeout (%s) must be no longer than openmeter.sinkWorker.namespaceRefetch (%s)" $sink.namespaceRefetchTimeout $sink.namespaceRefetch) -}}
+{{- end -}}
+{{- $appsBaseURL := (.Values.openmeter.apps | default dict).baseURL | default "" -}}
+{{- /* Stripe's webhook needs a public https URL; anything else registers an endpoint no event reaches. */ -}}
+{{- if not (kindIs "string" $appsBaseURL) -}}
+{{- fail (printf "openmeter.apps.baseURL must be a string, not %s" (kindOf $appsBaseURL)) -}}
+{{- end -}}
+{{- if and $appsBaseURL (not (regexMatch "^https://[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)*(:[1-9][0-9]{0,4})?(/[A-Za-z0-9._~%+/-]*)?$" $appsBaseURL)) -}}
+{{- fail (printf "openmeter.apps.baseURL (%s) must be https://host[:port][/path], with no query, fragment or user" $appsBaseURL) -}}
+{{- end -}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "om.name" (dict "root" . "component" "config") }}
+  namespace: {{ include "om.namespace" $ }}
+  labels:
+    {{- include "om.labels" . | nindent 4 }}
+data:
+  config.yaml: |
+    ingest:
+      kafka:
+        broker: {{ include "om.name" (dict "root" . "component" "kafka") }}:9092
+        brokerAddressFamily: v4
+        socketKeepAliveEnable: true
+        topicMetadataRefreshInterval: 10s
+    aggregation:
+      clickhouse:
+        address: {{ include "om.name" (dict "root" . "component" "clickhouse") }}:9000
+        username: default
+        database: openmeter
+    sink:
+      minCommitCount: {{ $sink.minCommitCount }}
+      maxCommitWait: {{ $maxCommitWait }}
+      namespaceRefetch: {{ $namespaceRefetch }}
+      namespaceRefetchTimeout: {{ $namespaceRefetchTimeout }}
+      kafka:
+        brokers: {{ include "om.name" (dict "root" . "component" "kafka") }}:9092
+        brokerAddressFamily: v4
+        socketKeepAliveEnable: true
+        topicMetadataRefreshInterval: 10s
+      dedupe:
+        enabled: true
+        driver: redis
+        config:
+          address: {{ include "om.name" (dict "root" . "component" "redis") }}:6379
+          database: 0
+          expiration: {{ $dedupeExpiration }}
+    postgres:
+      autoMigrate: migration
+    {{- if $appsBaseURL }}
+    apps:
+      baseURL: {{ $appsBaseURL | quote }}
+    {{- end }}
+    # The meters the LLM serving pack's usage collector feeds: one llm.request
+    # event per gateway request, one llm.tokens event per token type.
+    {{- include "om.meters" . | nindent 4 }}
+  bootstrap.json: |
+    {{- dict "resources" .Values.modelResources "prices" .Values.prices | toJson | nindent 4 }}

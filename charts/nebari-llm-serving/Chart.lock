@@ -1,0 +1,6 @@
+dependencies:
+- name: nebari-openmeter
+  repository: ""
+  version: 0.1.0
+digest: sha256:6154b690a18d0d0d034dd051e8c67487214f0b3b05b2cf180e7267751a09f065
+generated: "2026-12-15T09:30:01.770670756Z"
