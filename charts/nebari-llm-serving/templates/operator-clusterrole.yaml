@@ -42,11 +42,15 @@ rules:
     resources: ["inferencepools"]
     verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
   # The operator creates a per-model EPP Role granting these
-  # inference.networking.x-k8s.io permissions (see reconcilers/inferencepool.go).
-  # RBAC privilege-escalation prevention requires the operator to already hold
-  # any permission it grants, so it must carry them here too.
+  # inference.networking.x-k8s.io and llm-d.ai permissions (see
+  # reconcilers/inferencepool.go). RBAC privilege-escalation prevention requires
+  # the operator to already hold any permission it grants, so it must carry them
+  # here too.
   - apiGroups: ["inference.networking.x-k8s.io"]
     resources: ["inferenceobjectives", "inferencemodelrewrites", "inferencepools", "inferencepoolimports"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["llm-d.ai"]
+    resources: ["inferenceobjectives", "inferencemodelrewrites"]
     verbs: ["get", "list", "watch"]
   - apiGroups: ["aigateway.envoyproxy.io"]
     resources: ["aigatewayroutes", "aiservicebackends", "backendsecuritypolicies"]
@@ -54,6 +58,25 @@ rules:
   - apiGroups: ["gateway.envoyproxy.io"]
     resources: ["securitypolicies", "backends"]
     verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  {{- if .Values.usage.enabled }}
+  # Usage metering: the policy that removes caller-sent identity headers on
+  # the pack's listeners before authentication runs.
+  - apiGroups: ["gateway.envoyproxy.io"]
+    resources: ["clienttrafficpolicies"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  # A Warning Event on the Gateway when that policy cannot be applied.
+  - apiGroups: [""]
+    resources: ["events"]
+    verbs: ["create", "patch"]
+  {{- end }}
+  # Read the HTTPRoutes AI Gateway generates: both reconcilers report an
+  # endpoint ready only once the Gateway accepted its route (readRouteAcceptance),
+  # and PassthroughModelReconciler.removeEndpoint observes them before removing
+  # endpoint authentication. get alone suffices: unstructured reads bypass the
+  # manager's cache, so no informer needs list/watch.
+  - apiGroups: ["gateway.networking.k8s.io"]
+    resources: ["httproutes"]
+    verbs: ["get"]
   # PassthroughModel provider TLS validation toward the external provider.
   - apiGroups: ["gateway.networking.k8s.io"]
     resources: ["backendtlspolicies"]
