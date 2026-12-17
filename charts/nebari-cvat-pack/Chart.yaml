@@ -1,0 +1,24 @@
+apiVersion: v2
+name: nebari-cvat-pack
+description: >-
+  CVAT Community (Computer Vision Annotation Tool) on Nebari, behind the
+  platform's Keycloak login: the upstream CVAT chart, vendored and patched,
+  plus the NebariApp, routes, SecurityPolicy, NetworkPolicies, Postgres and a
+  gateway login module that signs users in to CVAT from their Keycloak token.
+type: application
+version: 0.1.0-alpha.1
+# The CVAT release the vendored chart and the pinned images are.
+appVersion: "v2.85.0"
+kubeVersion: ">= 1.23.0-0"
+home: https://github.com/nebari-dev/cvat-pack
+sources:
+  - https://github.com/nebari-dev/cvat-pack
+  - https://github.com/cvat-ai/cvat
+dependencies:
+  # The upstream CVAT chart, vendored in charts/cvat with its own
+  # dependencies (scripts/vendor-cvat.sh) and patched (patches/). No
+  # repository: Helm uses the directory as it is and fetches nothing. Listed
+  # so Helm evaluates the CVAT chart's own subchart conditions (Nuclio,
+  # Traefik and analytics stay off); unlisted, it renders them all.
+  - name: cvat
+    version: 2.85.0

@@ -1,0 +1,86 @@
+# The Keycloak login for both CVAT routes: the operator's cvat-route (the UI
+# at /) and cvat-backend (the API). One policy, so one OIDC session and one set
+# of cookies for the whole origin.
+#
+# forwardAccessToken sends the user's access token upstream as
+# Authorization: Bearer, overwriting anything the client sent. CVAT's gateway
+# login (files/nebari_cvat/gateway_auth.py) verifies its signature, issuer,
+# expiry and azp itself and signs the user in. That check, not this policy or
+# the network path, is what CVAT trusts.
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: SecurityPolicy
+metadata:
+  name: cvat-oidc
+  labels:
+    {{- include "nebari-cvat-pack.labels" . | nindent 4 }}
+spec:
+  targetRefs:
+    - group: gateway.networking.k8s.io
+      kind: HTTPRoute
+      name: {{ printf "%s-route" (include "nebari-cvat-pack.appName" .) }}
+    - group: gateway.networking.k8s.io
+      kind: HTTPRoute
+      name: cvat-backend
+  oidc:
+    # Split horizon: Envoy fetches tokens from the in-cluster Keycloak, the
+    # browser goes to the public hostname. Both endpoints are given, so the
+    # control plane never runs discovery and the issuer is inert. It is the
+    # public https URL, as the nebari-operator writes it: the token's iss, and
+    # what Envoy Gateway v1.9.1 and later require there (an http issuer is
+    # rejected at translation: the policy goes Accepted=False and its routes
+    # fail closed).
+    provider:
+      issuer: {{ include "nebari-cvat-pack.realmPublic" . | quote }}
+      tokenEndpoint: {{ printf "%s/protocol/openid-connect/token" (include "nebari-cvat-pack.realmInternal" .) | quote }}
+      authorizationEndpoint: {{ printf "%s/protocol/openid-connect/auth" (include "nebari-cvat-pack.realmPublic" .) | quote }}
+      endSessionEndpoint: {{ printf "%s/protocol/openid-connect/logout" (include "nebari-cvat-pack.realmPublic" .) | quote }}
+    # The operator's Secret for the NebariApp, by reference.
+    clientIDRef:
+      name: {{ include "nebari-cvat-pack.oidcSecret" . }}
+    clientSecret:
+      name: {{ include "nebari-cvat-pack.oidcSecret" . }}
+    redirectURL: {{ printf "https://%s/oauth2/callback" .Values.hostname | quote }}
+    # Not /logout: CVAT's UI owns /, and this must be a path it never claims.
+    # This is the real sign-out; CVAT's own Logout ends only its session.
+    logoutPath: /oauth2/logout
+    scopes: [openid, profile, email]
+    refreshToken: true
+    forwardAccessToken: true
+    # No passThroughAuthHeader: a request that brings its own Authorization
+    # header still needs the browser session, and the header is replaced by
+    # the session's token. With it, a CVAT API token or basic auth would reach
+    # CVAT through the gateway with no Keycloak login. Scripts use the
+    # in-cluster Service instead (README.md, "API password").
+    # Non-navigation requests get 401 instead of a redirect, so only the page
+    # load starts an OAuth flow (the SPA fires requests in parallel; each
+    # redirect would overwrite the last one's state cookie).
+    denyRedirect:
+      headers:
+        - {name: Sec-Fetch-Dest, type: Exact, value: empty}
+        - {name: X-Requested-With, type: Exact, value: XMLHttpRequest}
+  {{- if .Values.global.login.groups }}
+  # Only the listed groups, and only tokens issued to this app's client
+  # (claims are ANDed).
+  jwt:
+    providers:
+      - name: keycloak
+        issuer: {{ include "nebari-cvat-pack.tokenIssuer" . | quote }}
+        remoteJWKS:
+          uri: {{ include "nebari-cvat-pack.jwksURI" . | quote }}
+          cacheDuration: 300s
+  authorization:
+    defaultAction: Deny
+    rules:
+      - name: allow-groups
+        action: Allow
+        principal:
+          jwt:
+            provider: keycloak
+            claims:
+              - name: groups
+                valueType: StringArray
+                values: {{ toJson .Values.global.login.groups }}
+              - name: azp
+                valueType: String
+                values: [{{ include "nebari-cvat-pack.clientID" . | quote }}]
+  {{- end }}

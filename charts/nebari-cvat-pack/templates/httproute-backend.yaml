@@ -1,0 +1,32 @@
+# CVAT's Django paths, taken from the CVAT chart's templates/ingress.yaml.
+# Longer prefixes beat the operator's / route, so the two routes need not know
+# about each other. Attaches to the operator's per-app listener,
+# tls-<NebariApp name>-<namespace>: once a listener claims the hostname, a
+# route on the gateway's catch-all listener is refused. Every path here must
+# also be covered by securitypolicy.yaml, which targets this route by name.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: cvat-backend
+  labels:
+    {{- include "nebari-cvat-pack.labels" . | nindent 4 }}
+spec:
+  parentRefs:
+    - name: {{ .Values.gateway.name }}
+      namespace: {{ .Values.gateway.namespace }}
+      sectionName: {{ printf "tls-%s-%s" (include "nebari-cvat-pack.appName" .) .Release.Namespace }}
+  hostnames:
+    - {{ .Values.hostname | quote }}
+  rules:
+    - matches:
+        - path: {type: PathPrefix, value: /api}
+        - path: {type: PathPrefix, value: /admin}
+        - path: {type: PathPrefix, value: /static}
+        - path: {type: PathPrefix, value: /django-rq}
+        - path: {type: PathPrefix, value: /profiler}
+      backendRefs:
+        # Minimal on purpose: spelling out what the API server defaults
+        # (group, kind, weight) leaves the route permanently OutOfSync under
+        # Argo CD's server-side apply.
+        - name: {{ include "nebari-cvat-pack.backendService" . }}
+          port: 8080

@@ -1,0 +1,115 @@
+{{- if .Values.postgres.enabled }}
+{{- $secret := tpl .Values.cvat.postgresql.secret.name . }}
+# Postgres for CVAT: a plain StatefulSet on the official image, in place of
+# the CVAT chart's bundled one (a 2023 Bitnami image). No operator, no
+# failover and no dumps: one replica on one volume (data and WAL together).
+# Back up its claim, data-cvat-postgres-0 (README.md, "Backups").
+#
+# Credentials: the Secret the CVAT chart reads too (cvat.postgresql.secret,
+# keys username, database, password), created before the first sync
+# (README.md), so the two cannot drift. The image creates the role and
+# database from it on first start only; rotating the Secret later does not
+# change the role.
+apiVersion: v1
+kind: Service
+metadata:
+  name: cvat-postgres
+  labels:
+    {{- include "nebari-cvat-pack.labels" . | nindent 4 }}
+    app.kubernetes.io/component: postgres
+spec:
+  type: ClusterIP
+  selector: {app.kubernetes.io/name: cvat, app.kubernetes.io/component: postgres}
+  ports:
+    - {name: postgres, port: 5432, targetPort: 5432}
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: cvat-postgres
+  labels:
+    {{- include "nebari-cvat-pack.labels" . | nindent 4 }}
+    app.kubernetes.io/component: postgres
+  annotations:
+    # Ahead of the CVAT backend, whose migration Job needs it.
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  serviceName: cvat-postgres
+  replicas: 1
+  selector:
+    matchLabels: {app.kubernetes.io/name: cvat, app.kubernetes.io/component: postgres}
+  template:
+    metadata:
+      labels:
+        {{- include "nebari-cvat-pack.labels" . | nindent 8 }}
+        app.kubernetes.io/component: postgres
+    spec:
+      # The account it shares with the frontend, OPA and Kvrocks, not the
+      # namespace's default one; no token.
+      {{- with include "nebari-cvat-pack.servicesAccountName" . }}
+      serviceAccountName: {{ . }}
+      {{- end }}
+      automountServiceAccountToken: false
+      securityContext:
+        # The image's postgres uid/gid; fsGroup makes the volume writable.
+        runAsNonRoot: true
+        runAsUser: 999
+        runAsGroup: 999
+        fsGroup: 999
+        seccompProfile: {type: RuntimeDefault}
+      {{- with (.Values.postgres.nodeSelector | default .Values.cvat.cvat.nodeSelector) }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.postgres.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: postgres
+          image: {{ .Values.postgres.image | quote }}
+          env:
+            - name: POSTGRES_USER
+              valueFrom: {secretKeyRef: {name: {{ $secret }}, key: username}}
+            - name: POSTGRES_DB
+              valueFrom: {secretKeyRef: {name: {{ $secret }}, key: database}}
+            - name: POSTGRES_PASSWORD
+              valueFrom: {secretKeyRef: {name: {{ $secret }}, key: password}}
+            # A subdirectory: the volume root may hold lost+found, which
+            # initdb refuses.
+            - name: PGDATA
+              value: /var/lib/postgresql/data/pgdata
+          ports:
+            - {name: postgres, containerPort: 5432}
+          readinessProbe:
+            exec:
+              command: ["sh", "-c", "pg_isready -U \"$POSTGRES_USER\" -d \"$POSTGRES_DB\" -h 127.0.0.1"]
+            periodSeconds: 10
+          livenessProbe:
+            exec:
+              command: ["sh", "-c", "pg_isready -U \"$POSTGRES_USER\" -d \"$POSTGRES_DB\" -h 127.0.0.1"]
+            initialDelaySeconds: 30
+            periodSeconds: 30
+          resources:
+            {{- toYaml .Values.postgres.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: data, mountPath: /var/lib/postgresql/data}
+            - {name: run, mountPath: /var/run/postgresql}
+      volumes:
+        - name: run
+          emptyDir: {}
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: [ReadWriteOnce]
+        {{- with .Values.postgres.storageClassName }}
+        storageClassName: {{ . }}
+        {{- end }}
+        resources:
+          requests:
+            storage: {{ .Values.postgres.size }}
+{{- end }}

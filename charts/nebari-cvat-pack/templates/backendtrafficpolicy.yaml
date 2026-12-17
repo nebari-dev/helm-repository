@@ -1,0 +1,23 @@
+# No per-request timeout on the API route. Envoy's default route timeout is
+# 15s, counted until the whole response has been sent. CVAT serves dataset
+# exports and backups as downloads on this route, and answers some calls
+# (large annotation saves, imports) slower than that: a download that takes
+# longer than 15s would be cut off partway.
+#
+# Dead connections are still reaped: the stream idle timeout (5 minutes with
+# no bytes either way) and the connection idle timeout stay at their
+# defaults. The UI route (static files) keeps the default.
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: BackendTrafficPolicy
+metadata:
+  name: cvat-backend-timeouts
+  labels:
+    {{- include "nebari-cvat-pack.labels" . | nindent 4 }}
+spec:
+  targetRefs:
+    - group: gateway.networking.k8s.io
+      kind: HTTPRoute
+      name: cvat-backend
+  timeout:
+    http:
+      requestTimeout: 0s

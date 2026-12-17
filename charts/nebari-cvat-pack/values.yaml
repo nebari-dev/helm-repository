@@ -1,0 +1,413 @@
+# nebari-cvat-pack: CVAT Community behind Nebari's Keycloak login.
+#
+# Three parts:
+#   global.login  who gets in and how tokens are checked. Read by this chart's
+#                 templates (NebariApp, SecurityPolicy) and by CVAT's backend
+#                 (the login module's env), which is why it is under global:
+#                 Helm passes only global values into a subchart.
+#   top level     the Nebari side: hostname, landing card, gateway,
+#                 NetworkPolicy peers, the backend's ServiceAccount, Postgres.
+#   cvat          the vendored upstream CVAT chart's values, passed through
+#                 unchanged, so CVAT's own `cvat:` block is cvat.cvat here.
+#                 The defaults below pin images, size the pods and wire in
+#                 the login module; see the upstream chart's values.yaml
+#                 (charts/cvat/values.yaml) for everything else.
+#
+# Required: hostname, global.login.keycloak.url, and global.login.groups (or
+# global.login.acknowledgeAllUsers: true). Everything cluster-specific
+# (placement, storage class, the connected file share) is optional; see
+# examples/nebari-values.yaml and README.md.
+
+global:
+  login:
+    # Keycloak groups admitted, as the token's groups claim carries them
+    # (full paths, e.g. /team-a). The gateway refuses everyone else (a
+    # SecurityPolicy rule), CVAT checks the list again on the forwarded token,
+    # and the landing card shows to these groups only.
+    groups: []
+    # Empty groups admit every user of the realm. That has to be said
+    # explicitly: with groups empty and this false, the render fails.
+    acknowledgeAllUsers: false
+
+    # Keycloak groups whose members are CVAT admins (full paths). Set or
+    # cleared at every sign-in and whenever the token's groups change, both
+    # ways: Keycloak is the source of truth, and a promotion made inside CVAT
+    # lasts only until that user's next sign-in. Empty: no CVAT admins.
+    adminGroups: []
+
+    # One organization every user joins on first sign-in, with this role
+    # (worker, supervisor, maintainer or owner). The role is set only when the
+    # membership is created, so a CVAT admin can change it later. With a slug
+    # set, only CVAT admins can create further organizations. Empty slug: no
+    # shared organization, and CVAT's default (any user can create one).
+    organization:
+      slug: ""
+      name: ""        # display name; the slug if empty
+      role: maintainer
+
+    # The API password page (https://<hostname>/api/nebari/api-password): a
+    # signed-in user generates a password for their CVAT account, for scripts
+    # that sign in with a username and password from inside the cluster
+    # (apiClients). Off: the page is not served. A password, like a CVAT
+    # access token, keeps working after its user leaves the groups above
+    # (README.md, "API password").
+    apiPassword:
+      enabled: false
+
+    keycloak:
+      # Keycloak's public https URL, as the browser reaches it: the sign-in
+      # and sign-out pages, and the issuer (iss) of the tokens. Required.
+      url: ""
+      # Keycloak from inside the cluster: the gateway fetches tokens there,
+      # and the gateway and CVAT fetch the realm's signing keys. The default
+      # is the Keycloak Service Nebari installs; empty uses url.
+      internalURL: http://keycloak-keycloakx-http.keycloak.svc.cluster.local:8080
+      realm: nebari
+
+# CVAT's public hostname; required. One CVAT per namespace: the NebariApp and
+# the objects below have fixed names.
+hostname: ""
+
+# The card on Nebari's landing page (NebariApp spec.landingPage).
+landingPage:
+  enabled: true
+  displayName: CVAT
+  description: Computer Vision Annotation Tool
+  category: Data Science
+  priority: 22
+  # The card's status: the landing page fetches the UI's index page from the
+  # CVAT frontend Service in-cluster. cvat-frontend-ingress admits only the
+  # gateway and frontendClients: add the landing page's pods there, unless
+  # the namespace admits them some other way, or the card reads unhealthy.
+  healthCheck:
+    enabled: true
+    path: /
+    port: 8000
+
+# The shared Envoy Gateway the NebariApp attaches to.
+gateway:
+  name: nebari-gateway
+  namespace: envoy-gateway-system
+
+# NetworkPolicy peers, beyond the gateway, as `from` entries
+# (namespaceSelector and/or podSelector). The callers' own egress must allow
+# the traffic too.
+#
+# apiClients: in-cluster callers of the backend API (port 8080), such as
+# notebooks that sign in with a user's CVAT username and API password.
+#   apiClients:
+#     - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: <namespace>}}
+#       podSelector: {matchLabels: {<label>: <value>}}
+apiClients: []
+# frontendClients: in-cluster callers of the UI (port 8000), such as the
+# landing page's health check.
+frontendClients: []
+
+# The ServiceAccounts CVAT runs as, neither with a token mounted:
+#   cvat.cvat.backend.serviceAccount.name (cvat): the backend pods (the
+#     server, every worker and the migration Job), where a cloud identity for
+#     a connected file share goes.
+#   cvat.cvat.serviceAccountName (cvat-services): the frontend, OPA, Kvrocks
+#     and Postgres.
+# create: false leaves the pods on accounts that already exist under those
+# names.
+serviceAccount:
+  create: true
+  # On the backend's account: for IRSA or GKE Workload Identity. EKS Pod
+  # Identity needs none.
+  annotations: {}
+
+# Postgres for CVAT: a StatefulSet on the official image, Service
+# cvat-postgres. Set enabled: false to use a database of your own instead
+# (cvat.postgresql.external.host and the Secret cvat.postgresql.secret.name).
+postgres:
+  enabled: true
+  image: "postgres:18.7-trixie@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328"
+  # Empty: the cluster's default StorageClass.
+  storageClassName: ""
+  size: 5Gi
+  resources:
+    requests: {cpu: 100m, memory: 256Mi}
+    limits: {memory: 1Gi}
+  # Empty: the CVAT pods' cvat.cvat.nodeSelector.
+  nodeSelector: {}
+  tolerations: []
+
+# --- The upstream CVAT chart (charts/cvat, v2.85.0) -------------------------
+cvat:
+  cvat:
+    # Pod nodeSelector for every CVAT component (this pack's patch,
+    # patches/nodeselector.patch; the upstream chart has no common one).
+    # cvat/server is published for amd64 only. Maps merge, so a selector you
+    # add keeps this one; set it to null to drop it.
+    nodeSelector:
+      kubernetes.io/arch: amd64
+
+    # Added to every CVAT container's security context (this pack's patch,
+    # patches/pod-hardening.patch), beside the chart's runAsNonRoot. Every
+    # CVAT image runs as a non-root user and needs no capability. The
+    # permission-fix init container has its own
+    # (backend.permissionFix.securityContext).
+    containerSecurityContext:
+      allowPrivilegeEscalation: false
+      capabilities:
+        drop: [ALL]
+      seccompProfile:
+        type: RuntimeDefault
+
+    # The account the frontend, OPA, Kvrocks and this chart's Postgres run
+    # as, without a Kubernetes API token (the patch sets
+    # automountServiceAccountToken: false on their pods). None of them calls
+    # the API, and an account of their own keeps them clear of anything bound
+    # to the namespace's default account or to the backend's. Rendered by
+    # this chart with serviceAccount.create.
+    serviceAccountName: cvat-services
+
+    backend:
+      # Pinned by digest, pulled from Docker Hub.
+      image: cvat/server
+      tag: "v2.85.0@sha256:27a9186a563ed4b709417f375a55dce02e50ca733d9e2ad2c8b47198ca5be7d5"
+      imagePullPolicy: IfNotPresent
+
+      # The account the server, every worker and the migration Job run as;
+      # rendered by this chart (serviceAccount.create above).
+      serviceAccount:
+        name: cvat
+
+      # The init container's chmod -R 777, on the data volume's three mounts
+      # only. The upstream default (/home/django) walks every mount under it,
+      # a connected file share included, where a read-only or object-store
+      # mount refuses chmod and no backend pod starts.
+      permissionFix:
+        tag: "1.36.1@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662"
+        paths:
+          - /home/django/data
+          - /home/django/keys
+          - /home/django/logs
+        # Its own resources (this pack's patch). Upstream gives it the
+        # server's, and the scheduler and quota count the larger of an init
+        # container and the pod's containers, which doubled what the backend
+        # reserved.
+        resources:
+          requests: {cpu: 10m, memory: 16Mi}
+          limits: {memory: 64Mi}
+        # The one CVAT container that runs as root (busybox, to chmod files
+        # the django user owns): no privilege escalation, and of root's
+        # capabilities only the two chmod -R needs (FOWNER for files it does
+        # not own, DAC_OVERRIDE to walk directories it could not read). Both
+        # are within Pod Security baseline.
+        securityContext:
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop: [ALL]
+            add: [DAC_OVERRIDE, FOWNER]
+          seccompProfile:
+            type: RuntimeDefault
+
+      # The data volume (/home/django/data, keys, logs) is mounted read-write
+      # by the server and every worker. ReadWriteOnce works on any block
+      # storage, so every backend pod is held on the node of the first one
+      # (podAffinity below), which also keeps them in the volume's zone. For
+      # ReadWriteMany storage, set accessModes: [ReadWriteMany] and affinity:
+      # {} to spread them. storageClassName: unset is the cluster default.
+      defaultStorage:
+        enabled: true
+        accessModes: [ReadWriteOnce]
+        size: 20Gi
+      affinity:
+        podAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - topologyKey: kubernetes.io/hostname
+              labelSelector:
+                matchLabels: {app: cvat-app, tier: backend}
+
+      # Rolls every backend pod when the login module changes. The CVAT chart
+      # cannot see this chart's ConfigMap, so the hash is kept here by hand:
+      # the first 16 hex characters of
+      #   cat chart/files/nebari_cvat/*.py | shasum -a 256
+      # tests/test_module_hash.py fails while it is stale. Annotations merge:
+      # yours are kept beside it.
+      annotations:
+        nebari.dev/gateway-auth-sha256: "7daaf1734d29e43d"
+
+      # The login module's settings, on every backend pod. A map, so the
+      # entries you add merge with these. The upstream chart renders each
+      # value through tpl, which is how global.login reaches CVAT.
+      extensionEnv:
+        # CVAT's production settings plus the gateway login
+        # (files/nebari_cvat/settings.py).
+        DJANGO_SETTINGS_MODULE: nebari_cvat.settings
+        PYTHONPATH: /opt/nebari
+        NEBARI_OIDC_ISSUER: '{{ include "nebari-cvat-pack.tokenIssuer" . }}'
+        NEBARI_OIDC_JWKS_URL: '{{ include "nebari-cvat-pack.jwksURI" . }}'
+        NEBARI_CVAT_ALLOWED_GROUPS: '{{ join "," .Values.global.login.groups }}'
+        NEBARI_CVAT_ADMIN_GROUPS: '{{ join "," .Values.global.login.adminGroups }}'
+        NEBARI_CVAT_ORG_SLUG: '{{ .Values.global.login.organization.slug }}'
+        NEBARI_CVAT_ORG_NAME: '{{ .Values.global.login.organization.name | default .Values.global.login.organization.slug }}'
+        NEBARI_CVAT_ORG_ROLE: '{{ .Values.global.login.organization.role | default "maintainer" }}'
+        NEBARI_CVAT_API_PASSWORD: '{{ if .Values.global.login.apiPassword.enabled }}true{{ else }}false{{ end }}'
+        # One organization per instance when there is a shared one: only a
+        # CVAT admin may create another (the login module creates the shared
+        # one itself). Otherwise CVAT's default.
+        CVAT_ORGANIZATIONS_MIN_ROLE_TO_CREATE: '{{ if .Values.global.login.organization.slug }}admin{{ else }}user{{ end }}'
+
+      # Lists: Helm replaces a list you set, so to add an entry (a connected
+      # file share, say) copy these and add yours after them. The render fails
+      # if the login module's entries go missing.
+      additionalEnv:
+        # The Keycloak client the gateway signs in with, from the
+        # nebari-operator's Secret. CVAT accepts only tokens issued to it
+        # (azp).
+        - name: NEBARI_OIDC_CLIENT_ID
+          valueFrom:
+            secretKeyRef:
+              name: cvat-oidc-client
+              key: client-id
+      additionalVolumes:
+        # The login module (configmap-gateway-auth.yaml).
+        - name: nebari-cvat
+          configMap:
+            name: nebari-cvat-gateway-auth
+      additionalVolumeMounts:
+        - name: nebari-cvat
+          mountPath: /opt/nebari/nebari_cvat
+          readOnly: true
+
+      server:
+        envs:
+          # The gateway terminates TLS and is the only proxy hop in front of
+          # CVAT.
+          ALLOWED_HOSTS: "*"
+        resources:
+          requests: {cpu: 250m, memory: 1Gi}
+          limits: {memory: 4Gi}
+        # The server pod's second container (nginx in front of uvicorn;
+        # request bodies it buffers go to disk). Upstream sets no resources.
+        nginx:
+          resources:
+            requests: {cpu: 25m, memory: 64Mi}
+            limits: {memory: 256Mi}
+
+      # One worker per queue. A queue with no worker leaves its UI feature
+      # (export, import, quality reports, consensus) hanging.
+      worker:
+        export:
+          replicas: 1
+          resources: {requests: {cpu: 50m, memory: 384Mi}, limits: {memory: 4Gi}}
+        import:
+          replicas: 1
+          resources: {requests: {cpu: 50m, memory: 384Mi}, limits: {memory: 4Gi}}
+        annotation:
+          replicas: 1
+          resources: {requests: {cpu: 50m, memory: 384Mi}, limits: {memory: 2Gi}}
+        webhooks:
+          replicas: 1
+          resources: {requests: {cpu: 25m, memory: 256Mi}, limits: {memory: 1Gi}}
+        qualityreports:
+          replicas: 1
+          resources: {requests: {cpu: 25m, memory: 256Mi}, limits: {memory: 2Gi}}
+        chunks:
+          replicas: 1
+          resources: {requests: {cpu: 50m, memory: 384Mi}, limits: {memory: 2Gi}}
+        consensus:
+          replicas: 1
+          resources: {requests: {cpu: 25m, memory: 256Mi}, limits: {memory: 1Gi}}
+        utils:
+          replicas: 1
+          resources: {requests: {cpu: 50m, memory: 384Mi}, limits: {memory: 2Gi}}
+      initializer:
+        resources: {requests: {cpu: 100m, memory: 512Mi}, limits: {memory: 2Gi}}
+        # The migration Job. The chart names it -r<Release.Revision> so Helm
+        # makes a new one per upgrade, but Argo CD renders with helm template,
+        # where the revision is always 1: an upgrade would patch the immutable
+        # Job and fail. As an Argo CD Sync hook it is recreated on every sync
+        # instead (migrations are idempotent). On a first install the backend
+        # pods may restart until it has finished. Plain Helm ignores these.
+        annotations:
+          argocd.argoproj.io/hook: Sync
+          argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+
+    frontend:
+      image: cvat/ui
+      tag: "v2.85.0@sha256:deb6b1c8b8f7c53c67209b1756ac06be48a065b718cd2746cec7bd598a61fcf9"
+      imagePullPolicy: IfNotPresent
+      resources:
+        requests: {cpu: 25m, memory: 64Mi}
+        limits: {memory: 256Mi}
+
+    opa:
+      tag: "1.12.2@sha256:b1400dba9c2356292d8229cbceddcd95158c7d2a8e1f53947ae3bd8e70478b61"
+      resources:
+        requests: {cpu: 25m, memory: 64Mi}
+        limits: {memory: 256Mi}
+
+    kvrocks:
+      tag: "2.15.0@sha256:0192707bd335ad546d8ec7826b1553b674fff27d6cea4195e22c0f1adbdbea40"
+      resources:
+        requests: {cpu: 50m, memory: 256Mi}
+        limits: {memory: 1Gi}
+      defaultStorage:
+        enabled: true
+        size: 5Gi
+      # Created before the first sync (README.md): a generated password
+      # would change at every Argo CD render.
+      secret:
+        create: false
+
+  # The chart's Ingress and its Traefik stay off: this chart's NebariApp and
+  # HTTPRoute publish CVAT behind the Keycloak login (the render fails
+  # otherwise).
+  ingress:
+    enabled: false
+  traefik:
+    enabled: false
+  # Serverless auto-annotation (Nuclio): a second control plane, not
+  # supported here.
+  nuclio:
+    enabled: false
+  # Analytics (ClickHouse, Grafana, Vector) off: its Grafana ships anonymous
+  # admin with the login form disabled.
+  analytics:
+    enabled: false
+  grafana:
+    enabled: false
+  vector:
+    enabled: false
+  clickhouse:
+    enabled: false
+
+  # Postgres is this chart's (postgres above). The chart's bundled one is a
+  # 2023 image.
+  postgresql:
+    enabled: false
+    external:
+      host: cvat-postgres
+      port: 5432
+    # Created before the first sync; read by CVAT and by the Postgres
+    # StatefulSet.
+    secret:
+      create: false
+
+  # Redis 7.2.x: BSD-3-Clause (7.4 onwards is RSALv2/SSPL, 8.0 adds AGPLv3).
+  redis:
+    enabled: true
+    image:
+      digest: sha256:8ee762cfc4d740ebe5f1371b108487a129cf5fd68b40156d183fc17f0ae512dc
+    master:
+      # The Bitnami subchart's own selector; cvat.cvat.nodeSelector does not
+      # reach it. amd64, as every other pod here.
+      nodeSelector:
+        kubernetes.io/arch: amd64
+      persistence:
+        size: 2Gi
+      resources:
+        requests: {cpu: 25m, memory: 64Mi}
+        limits: {memory: 512Mi}
+    # The subchart's own policy admits 6379 from anywhere; NetworkPolicies
+    # are additive, so it would open what this chart's cvat-redis-ingress
+    # closes.
+    networkPolicy:
+      enabled: false
+    # Created before the first sync (README.md).
+    secret:
+      create: false

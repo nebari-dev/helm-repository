@@ -1,0 +1,6 @@
+dependencies:
+- name: cvat
+  repository: ""
+  version: 2.85.0
+digest: sha256:7a4c1e275b5ea5d4777d07254c5ff92a2c968aa25a993036b54df7cffdae34aa
+generated: "2026-12-17T10:28:18.105861-05:00"

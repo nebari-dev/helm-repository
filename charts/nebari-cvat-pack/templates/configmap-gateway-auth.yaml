@@ -1,0 +1,18 @@
+# The gateway login module CVAT loads (DJANGO_SETTINGS_MODULE=
+# nebari_cvat.settings), mounted at /opt/nebari/nebari_cvat on every backend
+# pod by the CVAT chart's backend additionalVolumes (values.yaml). Source:
+# files/nebari_cvat. The CVAT chart cannot see this file, so a change to the
+# module rolls the backend only through its hash in values.yaml
+# (cvat.cvat.backend.annotations); tests/test_module_hash.py fails while that
+# hash is stale.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: nebari-cvat-gateway-auth
+  labels:
+    {{- include "nebari-cvat-pack.labels" . | nindent 4 }}
+data:
+  {{- range $path, $_ := .Files.Glob "files/nebari_cvat/*.py" }}
+  {{ base $path }}: |-
+    {{- $.Files.Get $path | nindent 4 }}
+  {{- end }}
