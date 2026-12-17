@@ -1,0 +1,15 @@
+# Patterns to ignore when packaging the chart.
+.DS_Store
+.git/
+.gitignore
+*.swp
+*.bak
+*.tmp
+*.orig
+*.rej
+*~
+.idea/
+.vscode/
+# Python byte code beside the login module (files/nebari_cvat).
+__pycache__/
+*.pyc

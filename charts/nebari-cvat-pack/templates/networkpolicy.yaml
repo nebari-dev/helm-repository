@@ -1,0 +1,132 @@
+# Who may reach what, as the second layer: CVAT's gateway login trusts a
+# verified token, never the network path. Ingress only; egress stays as the
+# namespace has it.
+#
+# NetworkPolicies are additive. In a namespace whose own policies already
+# allow more (an intra-namespace allow, say), these cannot narrow that: they
+# add the gateway and API-client paths, and each component still needs its
+# password or a verified token.
+
+# Django backend: the gateway, OPA (it fetches its rule bundle from
+# /api/auth/rules), and the apiClients peers (in-cluster API callers with
+# their own CVAT credentials), if any.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: cvat-backend-server-ingress
+  labels:
+    {{- include "nebari-cvat-pack.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels: {app: cvat-app, tier: backend, component: server}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        {{- include "nebari-cvat-pack.gatewayPeer" . | nindent 8 }}
+        - podSelector:
+            matchLabels: {app: cvat-app, tier: opa}
+        {{- with .Values.apiClients }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      ports:
+        - {protocol: TCP, port: 8080}
+---
+# The React UI: static files. The gateway, and the frontendClients peers: the
+# landing page's health check (landingPage.healthCheck fetches the UI's index
+# page in-cluster), unless the namespace admits it some other way.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: cvat-frontend-ingress
+  labels:
+    {{- include "nebari-cvat-pack.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels: {app: cvat-app, tier: frontend}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        {{- include "nebari-cvat-pack.gatewayPeer" . | nindent 8 }}
+        {{- with .Values.frontendClients }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      ports:
+        - {protocol: TCP, port: 8000}
+---
+# OPA and Kvrocks: CVAT backend pods only.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: cvat-internal-ingress
+  labels:
+    {{- include "nebari-cvat-pack.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchExpressions:
+      - {key: app, operator: In, values: [cvat-app]}
+      - {key: tier, operator: In, values: [opa, kvrocks]}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: {app: cvat-app, tier: backend}
+---
+# Redis (the CVAT chart's Bitnami subchart, whose own open policy is off in
+# values.yaml): CVAT backend pods only.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: cvat-redis-ingress
+  labels:
+    {{- include "nebari-cvat-pack.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/instance: {{ .Release.Name }}, app.kubernetes.io/name: redis}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: {app: cvat-app, tier: backend}
+      ports:
+        - {protocol: TCP, port: 6379}
+{{- if .Values.postgres.enabled }}
+---
+# Postgres: CVAT backend pods only. Ahead of Postgres (-1), which the
+# catch-all below does not select.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: cvat-postgres-ingress
+  labels:
+    {{- include "nebari-cvat-pack.labels" . | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/name: cvat, app.kubernetes.io/component: postgres}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: {app: cvat-app, tier: backend}
+      ports:
+        - {protocol: TCP, port: 5432}
+{{- end }}
+---
+# Every other CVAT pod (the workers, the migration Job): selected, with no
+# rules, so nothing reaches them. Under a CNI that denies unselected pods in
+# strict mode (the AWS VPC CNI's NETWORK_POLICY_ENFORCING_MODE=strict), this
+# also gives them a policy from the start. Ahead of the pods. Scoped to
+# CVAT's pods, so other workloads in the namespace are not affected.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: cvat-catch-all-deny-ingress
+  labels:
+    {{- include "nebari-cvat-pack.labels" . | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+spec:
+  podSelector:
+    matchLabels: {app: cvat-app}
+  policyTypes: [Ingress]

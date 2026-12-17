@@ -1,0 +1,42 @@
+{{- include "nebari-cvat-pack.guards" . }}
+# Hostname, TLS listener, the Keycloak client (and its Secret cvat-oidc-client,
+# which CVAT and the SecurityPolicy read) and the landing card. The route the
+# operator generates from it (cvat-route) serves CVAT's UI at /;
+# httproute-backend.yaml carries CVAT's API paths.
+#
+# enforceAtGateway is false because the operator's policy would cover only its
+# own route: CVAT is two Services on one hostname, and securitypolicy.yaml
+# covers both with one OIDC session.
+apiVersion: reconcilers.nebari.dev/v1
+kind: NebariApp
+metadata:
+  name: {{ include "nebari-cvat-pack.appName" . }}
+  labels:
+    {{- include "nebari-cvat-pack.labels" . | nindent 4 }}
+spec:
+  hostname: {{ required "hostname is required: CVAT's public hostname, e.g. cvat.example.com" .Values.hostname | quote }}
+  service:
+    name: {{ include "nebari-cvat-pack.frontendService" . }}
+    port: 8000
+  routing:
+    tls:
+      enabled: true
+    routes:
+      - pathPrefix: /
+        pathType: PathPrefix
+  auth:
+    enabled: true
+    provider: keycloak
+    provisionClient: true
+    enforceAtGateway: false
+    # The SecurityPolicy's group rule and CVAT's admin mapping read the
+    # token's groups claim (full paths); the realm must put it on this
+    # client's tokens (Nebari's default groups scope does). auth.groups also
+    # decides who sees the landing card; empty shows it to everyone.
+    groups: {{ toJson .Values.global.login.groups }}
+    scopes: [openid, profile, email]
+  {{- with .Values.landingPage }}
+  landingPage:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  gateway: public
