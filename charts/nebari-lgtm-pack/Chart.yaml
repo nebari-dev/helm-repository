@@ -2,7 +2,9 @@ apiVersion: v2
 name: nebari-lgtm-pack
 description: A Helm chart for deploying the Grafana LGTM observability stack (Loki, Grafana, Tempo, Mimir) on Kubernetes
 type: application
-version: 0.2.2
+version: 0.3.0
+# Grafana's datasource loader is a native sidecar, on by default from 1.29.
+kubeVersion: ">=1.29.0-0"
 appVersion: "1.0.0"
 
 dependencies:

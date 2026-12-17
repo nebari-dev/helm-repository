@@ -98,18 +98,150 @@ nebariapp:
 # All values under this key are passed to the grafana subchart.
 # Ref: https://github.com/grafana/helm-charts/tree/main/charts/grafana
 grafana:
-  # Admin credentials for local dev (override in production)
   adminUser: admin
-  adminPassword: admin
+  # Initial admin password. Leave unset to have one generated into the Secret
+  # named below. Grafana reads it only when it creates its database, so change
+  # it later in the Grafana UI, not here. "admin" is refused.
+  # adminPassword: ""
+  admin:
+    # Rendered by templates/grafana-admin-secret.yaml. Name your own Secret
+    # (keys admin-user and admin-password) to manage the password yourself.
+    existingSecret: '{{ .Release.Name }}-grafana-admin'
+
+  # Earlier chart versions shipped the password "admin", and a database created
+  # with it keeps it whatever the Secret says. Replace it with the Secret's
+  # password, and leave any other password alone. Kubernetes does not mark the
+  # pod Ready until this hook finishes, so the Service never routes to a Grafana
+  # that still accepts "admin". If the hook fails, the container restarts.
+  lifecycleHooks:
+    postStart:
+      exec:
+        command:
+          - /bin/sh
+          - -c
+          - |
+            port="${GF_SERVER_HTTP_PORT:-{{ dig "server" "http_port" 3000 (index .Values "grafana.ini") }}}"
+            case "${GF_SERVER_PROTOCOL:-{{ dig "server" "protocol" "http" (index .Values "grafana.ini") }}}" in
+              https|h2) url="https://localhost:$port" ;;
+              *) url="http://localhost:$port" ;;
+            esac
+            log() { echo "admin-password hook: $*" > /proc/1/fd/1; }
+            request() { curl -sk --noproxy '*' --max-time 30 -H 'Content-Type: application/json' "$@"; }
+            escape() { printf '%s' "$1" | sed 's/[\\"]/\\&/g'; }
+
+            user="${GF_SECURITY_ADMIN_USER:-admin}"
+            password="${GF_SECURITY_ADMIN_PASSWORD:-}"
+            if [ -n "${GF_SECURITY_ADMIN_PASSWORD__FILE:-}" ]; then
+              password="$(cat "$GF_SECURITY_ADMIN_PASSWORD__FILE")"
+            fi
+            if [ -z "$password" ]; then
+              log "no admin password configured, nothing to do"
+              exit 0
+            fi
+            if [ "$password" = admin ]; then
+              log "refusing to start: the admin password Secret holds \"admin\""
+              exit 1
+            fi
+
+            tries=0
+            until request -f -o /dev/null "$url/api/health"; do
+              tries=$((tries + 1))
+              if [ "$tries" -ge 600 ]; then log "Grafana did not become healthy"; exit 1; fi
+              sleep 1
+            done
+
+            # Each check below is a failed login for the admin when the password is
+            # not "admin", and Grafana blocks a login name after five failures in
+            # five minutes. Check once per five minutes, so that a crash loop
+            # cannot lock the admin out.
+            checked="${GF_PATHS_DATA:-/var/lib/grafana}/.admin-password-checked"
+            if [ -n "$(find "$checked" -mmin -5 2>/dev/null)" ]; then
+              log "default password not in use when last checked, less than 5 minutes ago"
+              exit 0
+            fi
+
+            change="{\"oldPassword\":\"admin\",\"newPassword\":\"$(escape "$password")\"}"
+            cookies="$(mktemp)"
+            trap 'rm -f "$cookies"' EXIT
+
+            # Grafana says an account is disabled only after accepting its password,
+            # and a disabled account cannot change it. Reset it from the command
+            # line, or "admin" works again as soon as someone enables the account.
+            # This resets user 1, the admin that Grafana creates with its database.
+            # The command exits 0 even when it fails, so look for its message.
+            replace_disabled() {
+              if printf '%s' "$password" | grafana cli --homepath "${GF_PATHS_HOME:-/usr/share/grafana}" \
+                --config "${GF_PATHS_CONFIG:-/etc/grafana/grafana.ini}" \
+                admin reset-admin-password --password-from-stdin 2>&1 | grep -q 'Admin password changed successfully'; then
+                log "replaced the default password of the disabled admin account"
+              else
+                log "the admin account is disabled, and its default password could not be replaced"
+              fi
+              exit 0
+            }
+
+            # Grafana reports a blocked login as a wrong password, so password
+            # guessing could hide that "admin" still works. Failures are counted
+            # per name typed, so try the account's email too.
+            for name in "$user" "${GF_SECURITY_ADMIN_EMAIL:-admin@localhost}"; do
+              reply="$(printf '%s' "$change" | request -u "$name:admin" -X PUT -d @- "$url/api/user/password")"
+              case "$reply" in
+                *'"User password changed"'*) log "replaced the default password"; exit 0 ;;
+                *password-auth.failed*) continue ;;
+                *identity.disabled*) replace_disabled ;;
+              esac
+
+              # Basic auth may be off while the login form still accepts "admin".
+              login="$(printf '{"user":"%s","password":"admin"}' "$(escape "$name")" | request -c "$cookies" -d @- "$url/login")"
+              case "$login" in
+                *'"Logged in"'*) ;;
+                *password-auth.failed*) continue ;;
+                *identity.disabled*) replace_disabled ;;
+                *auth.client.notConfigured*) log "password sign-in is off, nothing to do"; exit 0 ;;
+                *) log "could not check the default password: $reply $login"; exit 1 ;;
+              esac
+              reply="$(printf '%s' "$change" | request -b "$cookies" -X PUT -d @- "$url/api/user/password")"
+              case "$reply" in
+                *'"User password changed"'*) log "replaced the default password"; exit 0 ;;
+                *) log "could not replace the default password: $reply"; exit 1 ;;
+              esac
+            done
+            touch "$checked" || log "could not write $checked"
+            log "default password not in use"
+
+  # With persistence on, this init container runs `chown -R` as root. Grafana
+  # creates directories only it can open, so without DAC_OVERRIDE the chown fails
+  # and Grafana never starts again, which would also block upgrades.
+  initChownData:
+    securityContext:
+      capabilities:
+        add:
+          - CHOWN
+          - DAC_OVERRIDE
 
   # Datasources are provisioned via templates/grafana-datasources.yaml ConfigMap
   # which uses Helm templating to resolve in-cluster service URLs.
   # The sidecar watches for ConfigMaps with the grafana_datasource label.
   sidecar:
+    # The sidecars sign in with the Secret's password, which stops working once
+    # an admin changes it in the UI. So Grafana polls for dashboards instead, and
+    # datasources are also loaded before it starts. After a UI change, datasource
+    # edits need a Grafana restart, and each edit is one failed admin login.
     datasources:
       enabled: true
+      initDatasources: true
+      # A native sidecar (Kubernetes 1.29+): without restartPolicy, this init
+      # container watches forever and Grafana never starts.
+      restartPolicy: Always
+      startupProbe:
+        httpGet:
+          path: /healthz
+          port: 8082
+        periodSeconds: 2
+        failureThreshold: 60
     dashboards:
       enabled: true
+      skipReload: true
       # Dashboard extension point. The sidecar watches every namespace for
       # ConfigMaps (or Secrets) labeled `grafana_dashboard` and live-loads the
       # JSON into Grafana — so any Nebari software pack can ship a dashboard
@@ -186,6 +318,13 @@ grafana:
         datasource:
           - name: DS_PROMETHEUS
             value: Mimir
+
+  # Pinned ahead of the subchart's default (12.3.1), whose release line no longer
+  # gets security fixes. The subchart's repository is frozen (issue #24), so
+  # bump this here until the chart moves to a maintained subchart, then drop it.
+  # 12.4 is supported until 2027-05-24.
+  image:
+    tag: "12.4.17"
 
   service:
     type: ClusterIP
