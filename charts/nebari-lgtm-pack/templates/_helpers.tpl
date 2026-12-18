@@ -172,3 +172,13 @@ empty string otherwise, so it can be used directly in `if` conditions.
 {{- define "nebari-lgtm-pack.mimir-enabled" -}}
 {{- if or .Values.mimir.enabled (index .Values "mimir-distributed" "enabled") -}}true{{- end -}}
 {{- end }}
+
+{{/*
+`helm upgrade --reuse-values` replaces this chart's defaults with the old
+release's, which would silently bring back access to every Secret.
+*/}}
+{{- define "nebari-lgtm-pack.require-rbac-values" -}}
+{{- if not (and .Values.rbac .Values.rbac.defaultsLoaded) }}
+{{- fail "this chart's default rbac values are missing. If you are upgrading with --reuse-values, use --reset-then-reuse-values or pass your values file instead." }}
+{{- end }}
+{{- end }}

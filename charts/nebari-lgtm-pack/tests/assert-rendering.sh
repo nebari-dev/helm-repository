@@ -168,6 +168,85 @@ assert_render_fails "an empty grafana.admin.existingSecret must be refused" \
 assert_render_fails "Kubernetes without native sidecars must be refused" \
   'incompatible with Kubernetes' --kube-version 1.28.0
 
+# --- No component can read Secrets through RBAC ---
+# A pod that can list Secrets hands every credential in reach to whoever takes
+# it over, and Grafana is on a public hostname.
+# Matched with test(), because yq treats "*" in == as a wildcard.
+secret_readers() {
+  yq -N 'select(.kind == "ClusterRole" or .kind == "Role") | select((.rules // []) | any_c((.resources // []) | any_c(test("^(secrets|[*])$")))) | .kind + "/" + .metadata.name' <<<"${!1}"
+}
+for mode_out in DEFAULT_OUT DIST_OUT; do
+  readers="$(secret_readers "$mode_out")"
+  [ -z "$readers" ] || fail "${mode_out}: no role may grant access to Secrets, got: ${readers//$'\n'/, }"
+done
+
+# Nor through permissions that lead to them: changing workloads, running commands in pods, minting
+# tokens, taking on other roles, or a binding to a role the chart does not define.
+indirect_readers() {
+  yq -N 'select(.kind == "ClusterRole" or .kind == "Role") | select((.rules // []) | any_c(((.resources // []) | any_c(test("^(nodes/proxy|pods/exec|pods/attach|serviceaccounts/token|.*/[*])$"))) or ((.verbs // []) | any_c(test("^(bind|escalate|impersonate|[*])$"))))) | .kind + "/" + .metadata.name' <<<"${!1}"
+}
+for mode_out in DEFAULT_OUT DIST_OUT; do
+  readers="$(indirect_readers "$mode_out")"
+  readers+="$(yq -N 'select(.kind == "ClusterRole" or .kind == "Role") | select(.metadata.name != "test-nebari-lgtm-pack-otel-rollout") | select((.rules // []) | any_c((.verbs // []) | any_c(test("^(create|update|patch|delete|deletecollection)$")))) | .kind + "/" + .metadata.name' <<<"${!mode_out}")"
+  [ -z "$readers" ] || fail "${mode_out}: no role may grant a way around its own permissions, got: ${readers//$'\n'/, }"
+  foreign="$(comm -13 \
+    <(yq -N 'select(.kind == "ClusterRole" or .kind == "Role") | .kind + "/" + .metadata.name' <<<"${!mode_out}" | sort -u) \
+    <(yq -N 'select(.kind == "ClusterRoleBinding" or .kind == "RoleBinding") | .roleRef.kind + "/" + .roleRef.name' <<<"${!mode_out}" | sort -u))"
+  [ -z "$foreign" ] || fail "${mode_out}: bindings must use roles from this chart, got: ${foreign//$'\n'/, }"
+done
+
+# Our copy of the collectors must follow the subchart when it is bumped.
+collectors() { yq "$1 | .[]" | grep -v '^secrets$' | sort; }
+diff <(tar xzOf "$CHART"/charts/kube-state-metrics-*.tgz kube-state-metrics/values.yaml | collectors .collectors) \
+     <(collectors '.["kube-state-metrics"].collectors' < "$CHART/values.yaml") \
+  || fail "kube-state-metrics.collectors must be the subchart's list without secrets"
+
+# Grafana still needs ConfigMaps in every namespace, bound to the account it uses.
+configmap_binding() {
+  yq -N 'select(.kind == "ClusterRoleBinding" and .roleRef.name == "test-grafana-configmaps") | .subjects[0].name' <<<"${!1}"
+}
+[ "$(configmap_binding DEFAULT_OUT)" = "test-grafana" ] \
+  || fail "Grafana's service account must be bound to the ConfigMap reader role"
+SA_OUT="$(helm template test "$CHART" --set nebariapp.enabled=false --set grafana.serviceAccount.name=custom-sa)"
+[ "$(configmap_binding SA_OUT)" = "custom-sa" ] \
+  || fail "the ConfigMap reader role must follow grafana.serviceAccount.name"
+
+# A sidecar that also watches Secrets would fail without permission to, so this
+# covers the ones that are off by default too.
+SIDECARS_OUT="$(helm template test "$CHART" --set nebariapp.enabled=false --set grafana.sidecar.alerts.enabled=true \
+  --set grafana.sidecar.plugins.enabled=true --set grafana.sidecar.notifiers.enabled=true)"
+watched="$(yq -N 'select(.kind == "Deployment" and .metadata.name == "test-grafana") | .spec.template.spec | [.containers[], .initContainers[]] | .[].env[]? | select(.name == "RESOURCE") | .value' <<<"$SIDECARS_OUT" | sort | uniq -c | xargs)"
+[ "$watched" = "5 configmap" ] || fail "all five Grafana sidecars must watch only ConfigMaps, got [${watched}]"
+
+# Upstream's RBAC stays available for anyone who opts back in, without ours.
+OPTIN_OUT="$(helm template test "$CHART" --set nebariapp.enabled=false --set grafana.rbac.create=true)"
+assert_not_contains OPTIN_OUT 'name: test-grafana-configmaps' \
+  "grafana.rbac.create=true must replace the ConfigMap reader role"
+
+# Installs that had narrowed or turned off the subchart's RBAC keep that.
+NAMESPACED_OUT="$(helm template test "$CHART" --namespace default --set nebariapp.enabled=false --set grafana.rbac.namespaced=true \
+  --set 'grafana.rbac.extraRoleRules[0].apiGroups[0]=' --set 'grafana.rbac.extraRoleRules[0].resources[0]=events' --set 'grafana.rbac.extraRoleRules[0].verbs[0]=list')"
+[ "$(yq -N 'select(.metadata.name == "test-grafana-configmaps") | .kind + ":" + (.metadata.namespace // "cluster")' <<<"$NAMESPACED_OUT" | xargs)" = "Role:default RoleBinding:default" ] \
+  || fail "grafana.rbac.namespaced=true must limit Grafana to its own namespace"
+[ "$(yq -N 'select(.metadata.name == "test-grafana-configmaps" and .kind == "Role") | .rules[].resources[]' <<<"$NAMESPACED_OUT" | xargs)" = "configmaps events" ] \
+  || fail "grafana.rbac.extraRoleRules must be kept"
+# The subchart ignores extraRoleRules unless namespaced, so they must not start to count.
+UNUSED_OUT="$(helm template test "$CHART" --set nebariapp.enabled=false \
+  --set 'grafana.rbac.extraRoleRules[0].apiGroups[0]=' --set 'grafana.rbac.extraRoleRules[0].resources[0]=events' --set 'grafana.rbac.extraRoleRules[0].verbs[0]=list')"
+[ -z "$(yq -N 'select(.kind == "Role" and .metadata.name == "test-grafana-configmaps") | .metadata.name' <<<"$UNUSED_OUT")" ] \
+  || fail "grafana.rbac.extraRoleRules must have no effect without grafana.rbac.namespaced"
+NO_RBAC_OUT="$(helm template test "$CHART" --set nebariapp.enabled=false --set rbac.grafana.create=false --set rbac.promtail.create=false)"
+[ -z "$(yq -N 'select(.kind == "ClusterRoleBinding" or .kind == "RoleBinding") | select(.subjects[0].name | test("grafana|promtail")) | .metadata.name' <<<"$NO_RBAC_OUT")" ] \
+  || fail "rbac.<component>.create=false must leave Grafana and Promtail without RBAC"
+[ "$(yq -N 'select(.kind == "ClusterRoleBinding" and .roleRef.name == "test-promtail-discovery") | .subjects[0].name' <<<"$DEFAULT_OUT")" = "test-promtail" ] \
+  || fail "Promtail's service account must be bound to its discovery role"
+
+if reuse_err="$(helm template test "$CHART" --set nebariapp.enabled=false --set rbac.defaultsLoaded=null \
+  --set rbac.grafana.create=false --set rbac.promtail.create=false 2>&1 >/dev/null)"; then
+  fail "an upgrade that reuses values from before 0.3.1 must not render"
+fi
+grep -q 'reset-then-reuse-values' <<<"$reuse_err" || fail "the error for reused values must say what to do, got: ${reuse_err}"
+
 echo "== rendering with the development values =="
 DEV_OUT="$(helm template test "$CHART" --values "$CHART/../dev/values.yaml")"
 [ -n "$(secret_password DEV_OUT test-grafana-admin)" ] || fail "dev/values.yaml must render an admin password"
