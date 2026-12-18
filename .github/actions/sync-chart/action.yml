@@ -128,6 +128,18 @@ runs:
       if: inputs.lint-chart == 'true'
       shell: bash
       run: |
+        # A chart's templates can call its subcharts' named templates, which
+        # only exist once the dependencies are downloaded. Same steps as
+        # release-helm-charts.yml uses before packaging.
+        chart_yaml="${{ inputs.chart-path }}/Chart.yaml"
+        if [ -f "${{ inputs.chart-path }}/Chart.lock" ] || grep -q '^dependencies:' "$chart_yaml"; then
+          i=0
+          for repo_url in $(grep 'repository:' "$chart_yaml" | awk '{print $2}' | tr -d '"' | tr -d "'" | grep '^https://'); do
+            helm repo add "dep-${i}" "${repo_url}" >/dev/null || true
+            i=$((i + 1))
+          done
+          helm dependency build "${{ inputs.chart-path }}"
+        fi
         echo "Running helm lint on ${{ inputs.chart-path }}..."
         helm lint "${{ inputs.chart-path }}"
 

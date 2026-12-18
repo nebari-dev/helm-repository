@@ -134,10 +134,27 @@ jobs:
           fi
 
           # ── 3. helm lint ────────────────────────────────────────────────
-          if LINT=$(helm lint "$CHART_DIR" 2>&1); then
-            ok "helm lint" "passed"
-          else
-            hard "helm lint" "failed — see log; last line: \`$(echo "$LINT" | tail -1)\`"
+          # Download dependencies first, as release-helm-charts.yml does before
+          # packaging: templates can call their subcharts' named templates.
+          DEPS_OK=true
+          if [ -f "$CHART_DIR/Chart.lock" ] || grep -q '^dependencies:' "$CHART_YAML"; then
+            i=0
+            for repo_url in $(grep 'repository:' "$CHART_YAML" | awk '{print $2}' | tr -d '"' | tr -d "'" | grep '^https://'); do
+              helm repo add "dep-${i}" "${repo_url}" >/dev/null 2>&1 || true
+              i=$((i + 1))
+            done
+            if ! DEPS=$(helm dependency build "$CHART_DIR" 2>&1); then
+              DEPS_OK=false
+              echo "$DEPS"
+              hard "helm dependency build" "failed, see log; last line: \`$(echo "$DEPS" | tail -1)\`"
+            fi
+          fi
+          if [ "$DEPS_OK" = true ]; then
+            if LINT=$(helm lint "$CHART_DIR" 2>&1); then
+              ok "helm lint" "passed"
+            else
+              hard "helm lint" "failed, see log; last line: \`$(echo "$LINT" | tail -1)\`"
+            fi
           fi
 
           # ── 4. Branch / title version consistency ───────────────────────
