@@ -1,0 +1,56 @@
+{{- /*
+Lets Grafana's sidecars find dashboards in every namespace, or only in their
+own with grafana.rbac.namespaced, without the subchart's access to Secrets. The
+names differ from the subchart's because a binding's roleRef cannot be changed
+in place on clusters that already have it.
+*/}}
+{{- include "nebari-lgtm-pack.require-rbac-values" . }}
+{{- $rbac := .Values.grafana.rbac }}
+{{- if and .Values.rbac.grafana.create (not $rbac.create) }}
+{{- $name := printf "%s-grafana-configmaps" .Release.Name }}
+{{- $namespace := include "grafana.namespace" .Subcharts.grafana }}
+{{- range $kind := list "ClusterRole" "Role" }}
+{{- $cluster := eq $kind "ClusterRole" }}
+{{- $configmaps := ne $cluster (default false $rbac.namespaced) }}
+{{- $extra := ternary $rbac.extraClusterRoleRules $rbac.extraRoleRules $cluster }}
+{{- if or $configmaps (and $cluster $extra) }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: {{ $kind }}
+metadata:
+  name: {{ $name }}
+  {{- if not $cluster }}
+  namespace: {{ $namespace }}
+  {{- end }}
+  labels:
+    {{- include "nebari-lgtm-pack.labels" $ | nindent 4 }}
+rules:
+  {{- if $configmaps }}
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    verbs: ["get", "list", "watch"]
+  {{- end }}
+  {{- with $extra }}
+  {{- toYaml . | nindent 2 }}
+  {{- end }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: {{ $kind }}Binding
+metadata:
+  name: {{ $name }}
+  {{- if not $cluster }}
+  namespace: {{ $namespace }}
+  {{- end }}
+  labels:
+    {{- include "nebari-lgtm-pack.labels" $ | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: {{ $kind }}
+  name: {{ $name }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "grafana.serviceAccountName" $.Subcharts.grafana }}
+    namespace: {{ $namespace }}
+{{- end }}
+{{- end }}
+{{- end }}

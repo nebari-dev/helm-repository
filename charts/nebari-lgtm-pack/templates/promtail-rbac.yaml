@@ -1,0 +1,36 @@
+{{- /*
+The subchart's ClusterRole without `nodes/proxy`, which allows running commands
+in any container in the cluster even when granted read-only:
+https://kubernetes.io/docs/concepts/security/rbac-good-practices/
+Promtail does not use it. The names differ from the subchart's because a
+binding's roleRef cannot be changed in place on clusters that already have it.
+*/}}
+{{- include "nebari-lgtm-pack.require-rbac-values" . }}
+{{- if and .Values.rbac.promtail.create (not .Values.promtail.rbac.create) }}
+{{- $name := printf "%s-promtail-discovery" .Release.Name }}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "nebari-lgtm-pack.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: ["nodes", "services", "endpoints", "pods"]
+    verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "nebari-lgtm-pack.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ $name }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "promtail.serviceAccountName" .Subcharts.promtail }}
+    namespace: {{ include "promtail.namespaceName" .Subcharts.promtail }}
+{{- end }}

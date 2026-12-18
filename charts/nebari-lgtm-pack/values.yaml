@@ -93,6 +93,21 @@ nebariapp:
   #           pathType: Prefix
 
 # =============================================================================
+# RBAC
+# =============================================================================
+# The Grafana and Promtail subcharts' own roles lead to every Secret in the
+# cluster, and no value narrows them. They are turned off below, and this chart
+# creates narrower ones. Set create to false here to manage RBAC yourself.
+rbac:
+  # Do not set this. The chart checks it to refuse `helm upgrade --reuse-values`
+  # from 0.3.0 or earlier, which would bring the old permissions back.
+  defaultsLoaded: true
+  grafana:
+    create: true
+  promtail:
+    create: true
+
+# =============================================================================
 # Grafana
 # =============================================================================
 # All values under this key are passed to the grafana subchart.
@@ -219,16 +234,31 @@ grafana:
           - CHOWN
           - DAC_OVERRIDE
 
+  # The subchart's ClusterRole can read every Secret in the cluster, and no value
+  # narrows it. templates/grafana-rbac.yaml grants ConfigMaps only instead.
+  rbac:
+    create: false
+
   # Datasources are provisioned via templates/grafana-datasources.yaml ConfigMap
   # which uses Helm templating to resolve in-cluster service URLs.
   # The sidecar watches for ConfigMaps with the grafana_datasource label.
   sidecar:
+    # Watch ConfigMaps only, on every sidecar including those off by default:
+    # Grafana has no permission to read Secrets. To use a password in a
+    # datasource, see the Dashboards page in docs/.
+    alerts:
+      resource: configmap
+    notifiers:
+      resource: configmap
+    plugins:
+      resource: configmap
     # The sidecars sign in with the Secret's password, which stops working once
     # an admin changes it in the UI. So Grafana polls for dashboards instead, and
     # datasources are also loaded before it starts. After a UI change, datasource
     # edits need a Grafana restart, and each edit is one failed admin login.
     datasources:
       enabled: true
+      resource: configmap
       initDatasources: true
       # A native sidecar (Kubernetes 1.29+): without restartPolicy, this init
       # container watches forever and Grafana never starts.
@@ -241,9 +271,10 @@ grafana:
         failureThreshold: 60
     dashboards:
       enabled: true
+      resource: configmap
       skipReload: true
       # Dashboard extension point. The sidecar watches every namespace for
-      # ConfigMaps (or Secrets) labeled `grafana_dashboard` and live-loads the
+      # ConfigMaps labeled `grafana_dashboard` and live-loads the
       # JSON into Grafana — so any Nebari software pack can ship a dashboard
       # from its own namespace and have it auto-provisioned alongside this
       # pack's, without touching this chart. This is the dashboard analog of
@@ -256,10 +287,8 @@ grafana:
       #     annotations: { grafana_folder: "<Folder>" }  # optional grouping
       #   data: { my-dashboard.json: "<grafana dashboard model>" }
       #
-      # ALL is required for cross-namespace contribution; the grafana subchart
-      # grants the sidecar cluster-wide ConfigMap list/watch via a ClusterRole.
-      # Set back to the release namespace if you only want this pack's own
-      # dashboards.
+      # ALL is required for cross-namespace contribution. Set back to the release
+      # namespace if you only want this pack's own dashboards.
       searchNamespace: ALL
       # Honor the `grafana_folder` ConfigMap annotation so dashboards land in a
       # named Grafana folder instead of General. Without folderAnnotation +
@@ -349,6 +378,11 @@ grafana:
 loki:
   # Lightweight single-binary mode for local development
   deploymentMode: SingleBinary
+  # Loads alerting rules from labeled ConfigMaps and Secrets, and gives Loki
+  # read access to every Secret in the cluster to do it. This pack ships no rules.
+  sidecar:
+    rules:
+      enabled: false
   loki:
     auth_enabled: false
     commonConfig:
@@ -563,6 +597,10 @@ mimir-distributed:
 # node and ships them to Loki. Default config handles CRI log format and
 # enriches with pod/namespace/container labels.
 promtail:
+  # Replaced by templates/promtail-rbac.yaml: the subchart's role has nodes/proxy,
+  # which allows running commands in any container.
+  rbac:
+    create: false
   config:
     clients:
       - url: http://{{ .Release.Name }}-loki:3100/loki/api/v1/push
@@ -578,6 +616,36 @@ kube-state-metrics:
   podAnnotations:
     prometheus.io/scrape: "true"
     prometheus.io/port: "8080"
+  # The subchart's default list without `secrets`. Counting Secrets needs
+  # permission to read all of them.
+  collectors:
+    - certificatesigningrequests
+    - configmaps
+    - cronjobs
+    - daemonsets
+    - deployments
+    - endpointslices
+    - horizontalpodautoscalers
+    - ingresses
+    - jobs
+    - leases
+    - limitranges
+    - mutatingwebhookconfigurations
+    - namespaces
+    - networkpolicies
+    - nodes
+    - persistentvolumeclaims
+    - persistentvolumes
+    - poddisruptionbudgets
+    - pods
+    - replicasets
+    - replicationcontrollers
+    - resourcequotas
+    - services
+    - statefulsets
+    - storageclasses
+    - validatingwebhookconfigurations
+    - volumeattachments
 
 # =============================================================================
 # prometheus-node-exporter — Node-level Metrics
