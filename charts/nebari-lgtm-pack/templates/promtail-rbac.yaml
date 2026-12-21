@@ -6,7 +6,7 @@ Promtail does not use it. The names differ from the subchart's because a
 binding's roleRef cannot be changed in place on clusters that already have it.
 */}}
 {{- include "nebari-lgtm-pack.require-rbac-values" . }}
-{{- if and .Values.rbac.promtail.create (not .Values.promtail.rbac.create) }}
+{{- if and .Values.rbac.promtail.create (not .Values.promtail.rbac.create) (include "nebari-lgtm-pack.promtail-enabled" .) }}
 {{- $name := printf "%s-promtail-discovery" .Release.Name }}
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole

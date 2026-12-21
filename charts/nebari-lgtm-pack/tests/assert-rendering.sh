@@ -85,13 +85,32 @@ assert_contains DIST_OUT 'endpoint: http://test-mimir-gateway.default.svc.cluste
 # The collector replaces lists when merging --config files, so restating
 # processors or receivers here would clobber NIC's rendered lists (and drop
 # the k8sattributes processor its kubernetesAttributes preset injects).
-for mode_out in DEFAULT_OUT DIST_OUT; do
-  OVERRIDE_RELAY="$(yq 'select(.kind == "ConfigMap" and .metadata.name == "opentelemetry-collector-overrides") | .data."relay.yaml"' <<<"${!mode_out}")"
-  [ -n "$OVERRIDE_RELAY" ] || fail "${mode_out}: opentelemetry-collector-overrides ConfigMap must render relay.yaml"
-  for pipeline in logs traces metrics; do
-    keys="$(yq ".service.pipelines.${pipeline} | keys | join(\",\")" <<<"$OVERRIDE_RELAY")"
-    [ "$keys" = "exporters" ] || fail "${mode_out}: override pipeline ${pipeline} must set only exporters, got [${keys}] (issue #30)"
-  done
+# One exception (spec Q42): while Promtail runs, logs also sets
+# receivers: [otlp], which drops NIC's filelog so no line is shipped twice.
+# relay_of <var-name>: the override's relay.yaml
+relay_of() { yq 'select(.kind == "ConfigMap" and .metadata.name == "opentelemetry-collector-overrides") | .data."relay.yaml"' <<<"${!1}"; }
+# pipeline_keys <var-name> <pipeline>: sorted keys of one override pipeline
+pipeline_keys() { relay_of "$1" | yq ".service.pipelines.$2 | keys | sort | join(\",\")"; }
+promtail_objects() { yq -N 'select((.metadata.name // "") | test("promtail")) | .kind + "/" + .metadata.name' <<<"${!1}"; }
+
+OFF_OUT="$(helm template test "$CHART" --set nebariapp.enabled=false --set promtail.enabled=false)"
+NULL_OUT="$(helm template test "$CHART" --set nebariapp.enabled=false --set promtail.enabled=null)"
+# Helm's "Condition path 'promtail.enabled' ... returned non-bool value" warning is expected here.
+STR_OUT="$(helm template test "$CHART" --set nebariapp.enabled=false --set-string promtail.enabled=false)"
+
+for mode_out in DEFAULT_OUT DIST_OUT NULL_OUT STR_OUT; do
+  [ "$(pipeline_keys "$mode_out" logs)" = "exporters,receivers" ] || fail "${mode_out}: logs must set exporters and receivers while Promtail is on"
+  [ "$(relay_of "$mode_out" | yq '.service.pipelines.logs.receivers | join(",")')" = "otlp" ] || fail "${mode_out}: logs receivers must be exactly [otlp] while Promtail is on"
+done
+for mode_out in DEFAULT_OUT DIST_OUT NULL_OUT STR_OUT OFF_OUT; do
+  for p in traces metrics; do [ "$(pipeline_keys "$mode_out" $p)" = "exporters" ] || fail "${mode_out}: $p must set only exporters (issue #30)"; done
+done
+[ "$(pipeline_keys OFF_OUT logs)" = "exporters" ] || fail "promtail.enabled=false: logs must set only exporters"
+[ -z "$(promtail_objects OFF_OUT)" ] || fail "promtail.enabled=false must render no Promtail objects, got: $(promtail_objects OFF_OUT | xargs)"
+for mode_out in NULL_OUT STR_OUT; do
+  [ "$(yq -N 'select(.kind == "ClusterRoleBinding" and .roleRef.name == "test-promtail-discovery") | .subjects[0].name' <<<"${!mode_out}")" = "test-promtail" ] \
+    || fail "${mode_out}: Promtail, its discovery role and binding must stay when promtail.enabled is unset or not a bool"
+  [ -n "$(yq -N 'select(.kind == "DaemonSet" and .metadata.name == "test-promtail") | .metadata.name' <<<"${!mode_out}")" ] || fail "${mode_out}: Promtail DaemonSet must render"
 done
 
 # --- StatefulSet claim templates name their apiVersion and kind ---
