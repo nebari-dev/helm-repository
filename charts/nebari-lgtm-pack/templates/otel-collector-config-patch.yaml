@@ -15,6 +15,10 @@
 # their receivers and processors; a pipeline that exists only here would have
 # no receivers and the collector would refuse to start.
 #
+# The one exception: unless promtail.enabled is false, logs also sets
+# receivers: [otlp]. That replaces NIC's list and drops its filelog receiver,
+# so Promtail and the collector never both ship container logs.
+#
 # This approach replaces a previous design that tried to in-place patch NIC's
 # chart-rendered ConfigMap with ArgoCD ignoreDifferences. That approach hit
 # upstream bug argoproj/argo-cd#7478 — ArgoCD's apply step writes the full
@@ -51,6 +55,15 @@ data:
     service:
       pipelines:
         logs:
+          {{- /*
+          While Promtail ships container logs, pin the logs receivers to otlp.
+          Lists are replaced on merge, so this drops NIC's filelog receiver and
+          no line is shipped twice (spec 2026-12-18-remove-promtail, Q42).
+          Processors are still never set (issue #30).
+          */}}
+          {{- if include "nebari-lgtm-pack.promtail-enabled" . }}
+          receivers: [otlp]
+          {{- end }}
           exporters: [otlphttp/loki]
         traces:
           exporters: [otlp/tempo]

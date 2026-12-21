@@ -597,6 +597,11 @@ mimir-distributed:
 # node and ships them to Loki. Default config handles CRI log format and
 # enriches with pod/namespace/container labels.
 promtail:
+  # Set false once NIC's collector ships container logs. false also removes
+  # Promtail's role and binding, and the logs receivers pin in the collector
+  # override. Unset or any non-bool value (even the string "false") counts as
+  # true. Ignored from 0.4.0, which removes Promtail.
+  enabled: true
   # Replaced by templates/promtail-rbac.yaml: the subchart's role has nodes/proxy,
   # which allows running commands in any container.
   rbac:
@@ -675,6 +680,8 @@ prometheus-node-exporter:
 #
 # The override's pipelines set only exporters: the collector replaces lists
 # when merging, so restating receivers or processors would drop NIC's (issue #30).
+# The one exception: while promtail.enabled is not false, logs also sets
+# receivers: [otlp], so NIC's filelog receiver does not ship lines twice.
 #
 # Set enabled=false in environments where NIC is not deploying the collector
 # (e.g. standalone LGTM installs against a user-managed collector).

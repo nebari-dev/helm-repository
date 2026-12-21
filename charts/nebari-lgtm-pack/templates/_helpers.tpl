@@ -174,6 +174,16 @@ empty string otherwise, so it can be used directly in `if` conditions.
 {{- end }}
 
 {{/*
+Truthy unless promtail.enabled is the bool false; empty string otherwise.
+Helm's dependency condition treats a missing or non-bool value as enabled,
+so the templates that read the switch must agree with it. A plain
+`ne .Values.promtail.enabled false` fails to render on a string value.
+*/}}
+{{- define "nebari-lgtm-pack.promtail-enabled" -}}
+{{- if not (and (kindIs "bool" .Values.promtail.enabled) (not .Values.promtail.enabled)) -}}true{{- end -}}
+{{- end }}
+
+{{/*
 `helm upgrade --reuse-values` replaces this chart's defaults with the old
 release's, which would silently bring back access to every Secret.
 */}}
