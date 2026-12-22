@@ -2,23 +2,23 @@ apiVersion: v2
 name: nebari-lgtm-pack
 description: A Helm chart for deploying the Grafana LGTM observability stack (Loki, Grafana, Tempo, Mimir) on Kubernetes
 type: application
-version: 0.3.2
+version: 0.4.0
 # Grafana's datasource loader is a native sidecar, on by default from 1.29.
 kubeVersion: ">=1.29.0-0"
 appVersion: "1.0.0"
 
 dependencies:
   - name: grafana
-    version: 10.5.15
-    repository: https://grafana.github.io/helm-charts
+    version: 15.5.0
+    repository: https://grafana-community.github.io/helm-charts
   - name: loki
-    version: 6.53.0
-    repository: https://grafana.github.io/helm-charts
+    version: 22.6.0
+    repository: https://grafana-community.github.io/helm-charts
   - name: tempo
-    version: 1.24.4
-    repository: https://grafana.github.io/helm-charts
+    version: 3.2.2
+    repository: https://grafana-community.github.io/helm-charts
   - name: mimir-distributed
-    version: 6.0.5
+    version: 6.2.3
     repository: https://grafana.github.io/helm-charts
     condition: mimir-distributed.enabled
   - name: promtail
@@ -26,8 +26,8 @@ dependencies:
     repository: https://grafana.github.io/helm-charts
     condition: promtail.enabled
   - name: kube-state-metrics
-    version: 7.1.0
+    version: 9.2.0
     repository: https://prometheus-community.github.io/helm-charts
   - name: prometheus-node-exporter
-    version: 4.51.1
+    version: 6.0.1
     repository: https://prometheus-community.github.io/helm-charts

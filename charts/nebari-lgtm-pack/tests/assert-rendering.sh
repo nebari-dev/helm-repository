@@ -20,6 +20,43 @@ assert_not_contains() {
   if grep -q -- "$2" <<<"${!1}"; then fail "$3"; fi
 }
 
+# --- Each dependency comes from the repository that maintains it ---
+# Grafana Labs moved its open-source charts to grafana-community. The grafana and
+# tempo charts left in grafana/helm-charts are deprecated, and grafana/loki from
+# 7.1 is the Grafana Enterprise Logs chart.
+expected_repos="grafana=https://grafana-community.github.io/helm-charts
+kube-state-metrics=https://prometheus-community.github.io/helm-charts
+loki=https://grafana-community.github.io/helm-charts
+mimir-distributed=https://grafana.github.io/helm-charts
+prometheus-node-exporter=https://prometheus-community.github.io/helm-charts
+promtail=https://grafana.github.io/helm-charts
+tempo=https://grafana-community.github.io/helm-charts"
+for file in Chart.yaml Chart.lock; do
+  repos="$(yq -N '.dependencies[] | .name + "=" + .repository' "$CHART/$file" | sort)"
+  [ "$repos" = "$expected_repos" ] || fail "${file}: each dependency must come from the repository that maintains it, got: ${repos//$'\n'/, }"
+done
+# subchart_tgz <chart>: the one archive helm dependency update fetched for it.
+subchart_tgz() {
+  local found=("$CHART"/charts/"$1"-[0-9]*.tgz)
+  [ -e "${found[0]}" ] || fail "no archive for subchart $1 in charts/: run helm dependency update"
+  [ "${#found[@]}" -eq 1 ] || fail "more than one archive for subchart $1 in charts/: ${found[*]##*/}"
+  echo "${found[0]}"
+}
+# What helm dependency update fetched: no deprecated chart, and Loki's open-source chart.
+# Promtail is deprecated with no successor chart; lgtm-pack#35 removes it.
+for tgz in "$CHART"/charts/*.tgz; do
+  # The archive's top directory is the chart's name, whatever its version looks like.
+  name="$(tar tzf "$tgz" | awk -F/ 'NR == 1 { print $1 }')"
+  meta="$(tar xzOf "$tgz" "${name}/Chart.yaml")"
+  if [ "$name" != promtail ] && [ "$(yq '.deprecated // false' <<<"$meta")" != "false" ]; then
+    fail "${name}: the fetched chart is deprecated"
+  fi
+  # The Grafana Enterprise Logs chart has an `enterprise` block; the open-source chart removed it.
+  if [ "$name" = loki ] && [ "$(tar xzOf "$tgz" loki/values.yaml | yq 'has("enterprise")')" != "false" ]; then
+    fail "loki: the fetched chart is the Grafana Enterprise Logs chart"
+  fi
+done
+
 echo "== rendering default (monolithic) mode =="
 DEFAULT_OUT="$(helm template test "$CHART" --namespace default --set nebariapp.enabled=false)"
 
@@ -49,11 +86,33 @@ assert_contains DEFAULT_OUT 'rule_path: /data/ruler' \
 assert_not_contains DIST_OUT 'serviceName: test-mimir$' \
   "distributed mode must not render the monolithic StatefulSet"
 
-# --- Grafana image: pinned, because the subchart default gets no security fixes ---
-assert_not_contains DEFAULT_OUT 'image: "\?docker.io/grafana/grafana:12\.3\.' \
-  "Grafana must not fall back to the subchart's unsupported 12.3 image"
+# --- Grafana image: not the subchart's default distroless build ---
+# The admin password hook runs /bin/sh, and the distroless image has no shell.
 assert_contains DEFAULT_OUT 'image: "\?docker.io/grafana/grafana:[0-9]' \
   "Grafana must render a versioned image"
+assert_not_contains DEFAULT_OUT 'image: "\?docker.io/grafana/grafana:.*distroless' \
+  "Grafana must not run the distroless image: the admin password hook needs a shell"
+# A tag ahead of the subchart's appVersion (a security fix) is fine; one behind it is not.
+grafana_tag="$(yq -N 'select(.kind == "Deployment" and .metadata.name == "test-grafana") | .spec.template.spec.containers[] | select(.name == "grafana") | .image | sub(".*:", "")' <<<"$DEFAULT_OUT")"
+grafana_app="$(tar xzOf "$(subchart_tgz grafana)" grafana/Chart.yaml | yq '.appVersion')"
+[ "$(printf '%s\n%s\n' "$grafana_app" "$grafana_tag" | sort -V | head -n 1)" = "$grafana_app" ] \
+  || fail "Grafana's image ${grafana_tag} must not be older than the grafana subchart's appVersion ${grafana_app}"
+
+# --- Loki: a single-member ring gains nothing from aborting a failed memberlist join ---
+# The subchart aborts after ten failed joins, about four minutes, and its memberlist
+# Service lists only Ready pods, so a slow start would crash-loop the shared Loki.
+abort="$(yq -N 'select(.kind == "ConfigMap" and .metadata.name == "loki") | .data."config.yaml"' <<<"$DEFAULT_OUT" | yq '.memberlist.abort_if_cluster_join_fails')"
+[ "$abort" = "false" ] || fail "the shared Loki must not abort when it cannot join memberlist, got [${abort}]"
+
+# --- Services this chart's datasources, collector override and Promtail point at ---
+# service_ports <var-name> <service-name>: its ports, sorted, on one line.
+service_ports() {
+  yq -N "select(.kind == \"Service\" and .metadata.name == \"$2\") | .spec.ports[].port" <<<"${!1}" | sort -n | xargs
+}
+for want in "test-grafana:80" "test-loki:3100" "test-tempo:3200" "test-tempo:4317"; do
+  ports=" $(service_ports DEFAULT_OUT "${want%%:*}") "
+  [[ "$ports" == *" ${want##*:} "* ]] || fail "Service ${want%%:*} must expose port ${want##*:}, got [${ports# }]"
+done
 
 # --- Distributed mode: shared object store, no filesystem "buckets" ---
 assert_contains DIST_OUT 'name: test-minio' \
@@ -216,9 +275,13 @@ done
 
 # Our copy of the collectors must follow the subchart when it is bumped.
 collectors() { yq "$1 | .[]" | grep -v '^secrets$' | sort; }
-diff <(tar xzOf "$CHART"/charts/kube-state-metrics-*.tgz kube-state-metrics/values.yaml | collectors .collectors) \
+diff <(tar xzOf "$(subchart_tgz kube-state-metrics)" kube-state-metrics/values.yaml | collectors .collectors) \
      <(collectors '.["kube-state-metrics"].collectors' < "$CHART/values.yaml") \
   || fail "kube-state-metrics.collectors must be the subchart's list without secrets"
+
+# Monolithic Mimir runs the same release as the mimir-distributed subchart.
+[ "$(yq '.mimir.image.tag' < "$CHART/values.yaml")" = "$(tar xzOf "$(subchart_tgz mimir-distributed)" mimir-distributed/Chart.yaml | yq '.appVersion')" ] \
+  || fail "mimir.image.tag must be the mimir-distributed subchart's appVersion"
 
 # Grafana still needs ConfigMaps in every namespace, bound to the account it uses.
 configmap_binding() {
