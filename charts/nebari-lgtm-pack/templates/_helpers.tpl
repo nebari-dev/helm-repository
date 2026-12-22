@@ -192,3 +192,50 @@ release's, which would silently bring back access to every Secret.
 {{- fail "this chart's default rbac values are missing. If you are upgrading with --reuse-values, use --reset-then-reuse-values or pass your values file instead." }}
 {{- end }}
 {{- end }}
+
+{{/*
+Truthy when the audit Loki is on; empty string otherwise. A values file without
+an audit key (as `helm upgrade --reuse-values` from 0.3.1 gives) is off.
+*/}}
+{{- define "nebari-lgtm-pack.audit.enabled" -}}
+{{- if (.Values.audit | default dict).enabled -}}true{{- end -}}
+{{- end }}
+
+{{/*
+The audit Loki's HTTP address inside the cluster. Read the name from the
+subchart itself, so it follows lokiAudit.nameOverride and fullnameOverride.
+Call only with the audit Loki on.
+*/}}
+{{- define "nebari-lgtm-pack.audit.lokiURL" -}}
+{{- $loki := .Subcharts.lokiAudit -}}
+http://{{ include "loki.fullname" $loki }}.{{ include "loki.namespace" $loki }}.svc.{{ $loki.Values.global.clusterDomain }}:{{ $loki.Values.loki.server.http_listen_port }}
+{{- end }}
+
+{{/*
+Refuse an audit Loki that could lose events or share names with the shared
+Loki. Call only with the audit Loki on.
+*/}}
+{{- define "nebari-lgtm-pack.audit.validate" -}}
+{{- if not (hasKey .Subcharts "lokiAudit") }}
+{{- fail (printf "audit.enabled must be the boolean true, got %s %q: Helm turns the audit Loki on only for a boolean, so nothing of it would render" (kindOf .Values.audit.enabled) (toString .Values.audit.enabled)) }}
+{{- end }}
+{{- $audit := .Subcharts.lokiAudit -}}
+{{- if not $audit.Values.singleBinary.persistence.enabled }}
+{{- fail "lokiAudit.singleBinary.persistence.enabled must be true: the audit Loki keeps events it has accepted on its volume until they reach storage, and nothing sends them again" }}
+{{- end }}
+{{- if $audit.Values.singleBinary.persistence.enableStatefulSetAutoDeletePVC }}
+{{- fail "lokiAudit.singleBinary.persistence.enableStatefulSetAutoDeletePVC must be false: with it, turning audit off, uninstalling or scaling to 0 deletes the audit Loki's volume and every event on it" }}
+{{- end }}
+{{- /* The Loki chart renders the same single binary for both names: SingleBinary is the old name of Monolithic. */}}
+{{- if not (has $audit.Values.deploymentMode (list "Monolithic" "SingleBinary")) }}
+{{- fail (printf "lokiAudit.deploymentMode must be Monolithic (or its old name SingleBinary), got %q: the audit Loki's NetworkPolicy admits traffic only to single-binary pods" $audit.Values.deploymentMode) }}
+{{- end }}
+{{- if or $audit.Values.chunksCache.enabled $audit.Values.resultsCache.enabled }}
+{{- fail "lokiAudit.chunksCache.enabled and lokiAudit.resultsCache.enabled must be false: the audit Loki's NetworkPolicy admits traffic only to single-binary pods, and its caches would be other pods" }}
+{{- end }}
+{{- $shared := .Subcharts.loki -}}
+{{- $auditName := include "loki.fullname" $audit -}}
+{{- if or (eq $auditName (include "loki.fullname" $shared)) (eq (include "loki.name" $audit) (include "loki.name" $shared)) }}
+{{- fail (printf "the audit Loki and the shared Loki would both be named %q: choose a release name that does not contain %q, or set lokiAudit.fullnameOverride" $auditName (include "loki.name" $audit)) }}
+{{- end }}
+{{- end }}

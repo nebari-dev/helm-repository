@@ -424,6 +424,159 @@ loki:
     enabled: false
 
 # =============================================================================
+# Audit Loki (off by default)
+# =============================================================================
+# With audit.enabled, the chart deploys a second single-binary Loki that holds
+# only audit events: kept for a year, no deletion on request, and no object in
+# common with the shared Loki above. Grafana gets no data source for it. Only
+# the audit collector may write to it and only the gateway's proxy may read
+# from it (templates/audit/loki-networkpolicy.yaml).
+audit:
+  enabled: false
+  # Who the audit Loki's NetworkPolicy admits to its HTTP port (3100). Both are
+  # NetworkPolicy peers; values are passed through tpl. A peer without a
+  # namespaceSelector is in the release's namespace.
+  lokiAccess:
+    # The audit collector, which writes.
+    collector:
+      podSelector:
+        matchLabels:
+          app.kubernetes.io/name: audit-collector
+          app.kubernetes.io/instance: "{{ .Release.Name }}"
+    # The gateway's proxy, which reads through the audit route. The default
+    # matches Envoy Gateway's proxies in its default namespace.
+    gateway:
+      namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: envoy-gateway-system
+      podSelector:
+        matchLabels:
+          app.kubernetes.io/managed-by: envoy-gateway
+          app.kubernetes.io/component: proxy
+
+# All values under this key are passed to the audit Loki, the same loki
+# subchart as above under another name. Rendered only with audit.enabled.
+# Ref: https://github.com/grafana-community/helm-charts/tree/main/charts/loki
+lokiAudit:
+  # Its own name, so that none of its objects takes a name of the shared Loki's.
+  nameOverride: audit-loki
+  # A single binary (the Loki chart also accepts its old name, SingleBinary).
+  deploymentMode: Monolithic
+  # Must stay false: it is the second condition key of this dependency (see
+  # Chart.yaml), and a single-binary Loki has no use for the rollout-operator.
+  rollout_operator:
+    enabled: false
+  # No rules sidecar, which would read every Secret in the cluster.
+  sidecar:
+    rules:
+      enabled: false
+  # No canary and no chart test: both would write to or read from it.
+  lokiCanary:
+    enabled: false
+  test:
+    enabled: false
+  loki:
+    # The same Loki as the shared one. This dependency is another version of
+    # the Loki chart (see Chart.yaml); the pin keeps the two Lokis on one image
+    # when either chart is bumped.
+    image:
+      tag: 3.7.11
+    auth_enabled: false
+    # As the shared Loki: one replica has no ring to join, and a slow start
+    # must not crash-loop it after about four minutes of failed joins.
+    extraMemberlistConfig:
+      abort_if_cluster_join_fails: false
+    commonConfig:
+      replication_factor: 1
+    schemaConfig:
+      configs:
+        - from: "2024-01-01"
+          store: tsdb
+          object_store: filesystem
+          schema: v13
+          index:
+            prefix: index_
+            period: 24h
+    # Give it storage of its own (for example a bucket that only it uses).
+    storage:
+      type: filesystem
+    ingester:
+      # Loki accepts an entry up to half of this behind the newest entry of its
+      # stream: a 24h out-of-order window.
+      max_chunk_age: 48h
+    querier:
+      query_ingesters_within: 0
+    compactor:
+      retention_enabled: true
+      delete_request_store: filesystem
+    limits_config:
+      retention_period: 8760h
+      # No deletion on request: the delete API answers 403.
+      deletion_mode: disabled
+      reject_old_samples: true
+      reject_old_samples_max_age: 8784h
+      max_query_length: 8800h
+      # A year's query split by hour is too slow; by day it is not.
+      split_queries_by_interval: 24h
+      # Below the audit route's request timeout (30s).
+      query_timeout: 25s
+      # Without these Loki adds a service_name label and a detected_level field.
+      discover_service_name: []
+      discover_log_levels: false
+      # The only stream label is app.
+      otlp_config:
+        resource_attributes:
+          ignore_defaults: true
+          attributes_config:
+            - action: index_label
+              attributes:
+                - app
+  singleBinary:
+    replicas: 1
+    # Required: events it has accepted and not yet written to object storage
+    # are on this volume, and nothing sends them again.
+    persistence:
+      enabled: true
+      size: 10Gi
+      # Must stay false: with it, turning audit off, uninstalling or scaling
+      # to 0 deletes the volume and every event on it.
+      enableStatefulSetAutoDeletePVC: false
+    # Wait before Loki listens, so that its NetworkPolicy applies first: some
+    # network plugins admit every connection to a pod that has just started.
+    initContainers:
+      - name: wait-for-network-policy
+        image: docker.io/library/busybox:1.37.0
+        command: ["sleep", "10"]
+        securityContext:
+          runAsNonRoot: true
+          runAsUser: 10001
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop:
+              - ALL
+          seccompProfile:
+            type: RuntimeDefault
+        resources:
+          requests:
+            cpu: 10m
+            memory: 8Mi
+          limits:
+            memory: 16Mi
+  read:
+    replicas: 0
+  write:
+    replicas: 0
+  backend:
+    replicas: 0
+  gateway:
+    enabled: false
+  chunksCache:
+    enabled: false
+  resultsCache:
+    enabled: false
+
+# =============================================================================
 # Tempo — Distributed Tracing
 # =============================================================================
 # All values under this key are passed to the tempo subchart.

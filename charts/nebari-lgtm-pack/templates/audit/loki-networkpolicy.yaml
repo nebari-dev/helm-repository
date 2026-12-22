@@ -1,0 +1,43 @@
+{{- if include "nebari-lgtm-pack.audit.enabled" . }}
+{{- include "nebari-lgtm-pack.audit.validate" . }}
+{{- $loki := .Subcharts.lokiAudit }}
+{{- $access := .Values.audit.lokiAccess }}
+# Only the audit collector (writes) and the gateway's proxy (reads, through the
+# audit route) reach the audit Loki's HTTP port. The audit Loki reaches itself
+# for its ring (memberlist) and gRPC. Its pods wait in an init container before
+# Loki listens, so this policy applies before anything can connect.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "loki.fullname" $loki }}
+  namespace: {{ include "loki.namespace" $loki }}
+  labels:
+    {{- include "nebari-lgtm-pack.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "loki.selectorLabels" $loki | nindent 6 }}
+      app.kubernetes.io/component: single-binary
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - {{- tpl (toYaml $access.collector) . | nindent 10 }}
+      ports:
+        - port: {{ $loki.Values.loki.server.http_listen_port }}
+          protocol: TCP
+    - from:
+        - {{- tpl (toYaml $access.gateway) . | nindent 10 }}
+      ports:
+        - port: {{ $loki.Values.loki.server.http_listen_port }}
+          protocol: TCP
+    - from:
+        - podSelector:
+            matchLabels:
+              {{- include "loki.selectorLabels" $loki | nindent 14 }}
+      ports:
+        - port: 7946 # fixed in the Loki chart: templates/service-memberlist.yaml, templates/_pod.tpl
+          protocol: TCP
+        - port: {{ $loki.Values.loki.server.grpc_listen_port }}
+          protocol: TCP
+{{- end }}
