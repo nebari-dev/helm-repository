@@ -111,7 +111,7 @@ rbac:
 # Grafana
 # =============================================================================
 # All values under this key are passed to the grafana subchart.
-# Ref: https://github.com/grafana/helm-charts/tree/main/charts/grafana
+# Ref: https://github.com/grafana-community/helm-charts/tree/main/charts/grafana
 grafana:
   adminUser: admin
   # Initial admin password. Leave unset to have one generated into the Secret
@@ -348,12 +348,12 @@ grafana:
           - name: DS_PROMETHEUS
             value: Mimir
 
-  # Pinned ahead of the subchart's default (12.3.1), whose release line no longer
-  # gets security fixes. The subchart's repository is frozen (issue #24), so
-  # bump this here until the chart moves to a maintained subchart, then drop it.
-  # 12.4 is supported until 2027-05-24.
+  # The subchart's appVersion (the subchart passes the tag through tpl). Its
+  # default adds "-distroless", an image with no shell, and the admin password
+  # hook above runs /bin/sh. Pin a newer version here for a security fix if
+  # needed; the chart tests refuse one older than the subchart's appVersion.
   image:
-    tag: "12.4.17"
+    tag: "{{ .Chart.AppVersion }}"
 
   service:
     type: ClusterIP
@@ -374,17 +374,24 @@ grafana:
 # Loki — Log Aggregation
 # =============================================================================
 # All values under this key are passed to the loki subchart.
-# Ref: https://github.com/grafana/loki/tree/main/production/helm/loki
+# Ref: https://github.com/grafana-community/helm-charts/tree/main/charts/loki
 loki:
   # Lightweight single-binary mode for local development
-  deploymentMode: SingleBinary
+  deploymentMode: Monolithic
   # Loads alerting rules from labeled ConfigMaps and Secrets, and gives Loki
-  # read access to every Secret in the cluster to do it. This pack ships no rules.
+  # read access to Secrets to do it. This pack ships no rules.
   sidecar:
     rules:
       enabled: false
   loki:
     auth_enabled: false
+    # The subchart sets abort_if_cluster_join_fails: true, and its memberlist
+    # Service lists only Ready pods. With one replica there is no ring to join,
+    # and a slow start (a long WAL replay) would crash-loop Loki after about four
+    # minutes of failed joins. Helm merges this key into the subchart's map, so
+    # its other memberlist settings stay.
+    extraMemberlistConfig:
+      abort_if_cluster_join_fails: false
     commonConfig:
       replication_factor: 1
     schemaConfig:
@@ -420,7 +427,7 @@ loki:
 # Tempo — Distributed Tracing
 # =============================================================================
 # All values under this key are passed to the tempo subchart.
-# Ref: https://github.com/grafana/helm-charts/tree/main/charts/tempo
+# Ref: https://github.com/grafana-community/helm-charts/tree/main/charts/tempo
 tempo:
   tempo:
     storage:
@@ -460,7 +467,7 @@ mimir:
     repository: grafana/mimir
     # Kept in lockstep with the mimir-distributed subchart's appVersion so
     # both modes run the same Mimir release.
-    tag: "3.0.1"
+    tag: "3.2.7"
   # How long the compactor keeps blocks before deleting them. Unset would mean
   # keep-forever and unbounded disk growth (issue #22).
   retention: 30d
@@ -523,17 +530,6 @@ mimir-distributed:
   #         bucket_name: my-mimir-ruler
   minio:
     enabled: true
-    # MinIO no longer publishes public images (quay.io/minio/* and Docker Hub
-    # minio/* both require auth), so the subchart's defaults fail with
-    # ImagePullBackOff. Use pgsty/silo, a maintained MinIO fork with the same
-    # S3 API that bundles both the server and the mc client. Same override
-    # upstream ships in mimir-distributed 6.2.1; drop it when bumping to that.
-    image:
-      repository: pgsty/silo
-      tag: RELEASE.2026-09-03T13-18-01Z
-    mcImage:
-      repository: pgsty/silo
-      tag: RELEASE.2026-09-03T13-18-01Z
   # Lightweight config for local development — single replicas, no Kafka
   mimir:
     structuredConfig:
@@ -600,7 +596,7 @@ promtail:
   # Set false once NIC's collector ships container logs. false also removes
   # Promtail's role and binding, and the logs receivers pin in the collector
   # override. Unset or any non-bool value (even the string "false") counts as
-  # true. Ignored from 0.4.0, which removes Promtail.
+  # true. Ignored from 0.5.0, which removes Promtail.
   enabled: true
   # Replaced by templates/promtail-rbac.yaml: the subchart's role has nodes/proxy,
   # which allows running commands in any container.
