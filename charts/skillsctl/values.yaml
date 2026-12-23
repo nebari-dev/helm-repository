@@ -85,13 +85,13 @@ securityContext:
   seccompProfile:
     type: RuntimeDefault
 
-resources: {}
-  # requests:
-  #   cpu: 100m
-  #   memory: 128Mi
-  # limits:
-  #   cpu: 500m
-  #   memory: 256Mi
+# The memory limit keeps a server that uses too much memory from affecting the
+# rest of the node. Raise it if you raise the upload limits.
+resources:
+  requests:
+    memory: 64Mi
+  limits:
+    memory: 512Mi
 
 podAnnotations: {}
 podLabels: {}
