@@ -1,0 +1,77 @@
+{{- if include "nebari-lgtm-pack.audit.enabled" . }}
+{{- $route := .Values.audit.route | default dict }}
+{{- if or (hasKey $route "hostname") (hasKey $route "issuer") }}
+{{- include "nebari-lgtm-pack.audit.validate" . }}
+{{- include "nebari-lgtm-pack.audit.validateRoute" . }}
+{{- $loki := .Subcharts.lokiAudit }}
+{{- $name := include "loki.fullname" $loki }}
+{{- $issuer := toString $route.issuer }}
+{{- $jwksURI := include "nebari-lgtm-pack.audit.route.jwksURI" . }}
+# The audit route: the only way to read the audit Loki from outside. One rule,
+# GET on the exact query_range path, so any other path or method has no route
+# and is answered 404. Shapes as proved against Envoy Gateway v1.9.1 (C10).
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: {{ $name }}
+  namespace: {{ include "loki.namespace" $loki }}
+  labels:
+    {{- include "nebari-lgtm-pack.labels" . | nindent 4 }}
+spec:
+  parentRefs:
+    - {{- toYaml $route.parentRef | nindent 6 }}
+  hostnames:
+    - {{ $route.hostname | quote }}
+  rules:
+    - matches:
+        - path:
+            type: Exact
+            value: /loki/api/v1/query_range
+          method: GET
+      # Answered 504 when it passes, so a slow query never ends as a reset.
+      timeouts:
+        request: {{ $route.timeout | quote }}
+      backendRefs:
+        - name: {{ $name }}
+          port: {{ $loki.Values.loki.server.http_listen_port }}
+---
+# A JWT from the issuer, for the audience, is required: no token, or one that
+# fails verification, is 401. Then only a groups claim that holds one of the
+# groups is allowed; anything else is 403, a token for another audience too.
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: SecurityPolicy
+metadata:
+  name: {{ $name }}
+  namespace: {{ include "loki.namespace" $loki }}
+  labels:
+    {{- include "nebari-lgtm-pack.labels" . | nindent 4 }}
+spec:
+  targetRefs:
+    - group: gateway.networking.k8s.io
+      kind: HTTPRoute
+      name: {{ $name }}
+  jwt:
+    providers:
+      - name: audit
+        issuer: {{ $issuer | quote }}
+        audiences:
+          - {{ toString $route.audience | quote }}
+        remoteJWKS:
+          uri: {{ $jwksURI | quote }}
+  authorization:
+    defaultAction: Deny
+    rules:
+      - name: auditors
+        action: Allow
+        principal:
+          jwt:
+            provider: audit
+            claims:
+              - name: groups
+                valueType: StringArray
+                values:
+                  {{- range $route.groups }}
+                  - {{ toString . | quote }}
+                  {{- end }}
+{{- end }}
+{{- end }}

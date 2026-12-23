@@ -1,0 +1,119 @@
+# Keycloak's console log, for chart/tests/audit-keycloak.sh.
+#
+# Captured 2026-12-22 from Keycloak 26.8.1
+# (quay.io/keycloak/keycloak@sha256:3f3c5f8e03c614774b4bd9173b88391fefa4153bfc010d8012d59ad825377332),
+# `start-dev` with KC_SPI_EVENTS_LISTENER__JBOSS_LOGGING__SUCCESS_LEVEL=info, as
+# nebari-dev/nebari-infrastructure-core#819 sets it; the realm with
+# eventsEnabled, adminEventsEnabled and adminEventsDetailsEnabled. The people are
+# made up. Every username, email, session ID, token ID and tab ID is a marker
+# containing zx81, which must never be stored or logged. The user and realm IDs
+# are the random ones that Keycloak gave.
+#
+# Each Keycloak line follows the line "#= <expected>": "ignore" (not an event
+# the reader reads), "reject <rule>" (recorded under that rule), or "store"
+# and the fields the stored event has, besides audit_version 1, actor.kind
+# person, via.kind session (an admin event says via.kind token: an admin
+# console or API call) and the id, which is the SHA-256 of the line's time
+# on the node and its text. The last seven lines are made from a captured one,
+# not captured: an event with no ipAddress (a format the reader does not
+# know), an IPv6 address, an address that is not one, an event line under
+# another logger, an admin's sign-out of one session (Keycloak 26.8.1
+# RealmAdminResource.deleteSession: resourceType USER_SESSION, resourcePath
+# sessions/<session ID>), and the same sign-in in two console formats the
+# reader does not know (another line format, and Keycloak's JSON console
+# log), which must be counted, not dropped unseen.
+#
+#= ignore
+Updating the configuration and installing your custom providers, if any. Please wait.
+#= ignore
+2026-12-22 08:48:02,580 WARN  [org.keycloak.common.Profile] (build-19) Deprecated features identity-brokering-api:v1, twitter-broker:v1 enabled by default. Check the upgrading guide for steps to use later versions if available.
+#= ignore
+2026-12-22 08:48:10,314 INFO  [io.quarkus.deployment.QuarkusAugmentor] (main) Quarkus augmentation completed in 13305ms
+#= ignore
+Running the server in development mode. DO NOT use this configuration in production.
+#= ignore
+2026-12-22 08:48:15,059 WARN  [org.keycloak.models.sessions.infinispan.InfinispanStickySessionEncoderProviderFactory] (main) The option `shouldAttachRoute` is deprecated and will be removed in a future release. Disable it by setting `spi-sticky-session-encoder--infinispan--should-attach-route` to `false`
+#= ignore
+2026-12-22 08:48:18,292 INFO  [org.infinispan.CONTAINER] (main) ISPN000974: Virtual threads support: enabled
+#= ignore
+2026-12-22 08:48:20,587 INFO  [org.hibernate.orm.jdbc.batch] (JPA Startup Thread) HHH100501: Automatic JDBC statement batching enabled (maximum batch size 32)
+#= ignore
+2026-12-22 08:48:20,661 WARN  [org.keycloak.common.Profile] (main) Deprecated features identity-brokering-api:v1, twitter-broker:v1 enabled by default. Check the upgrading guide for steps to use later versions if available.
+#= ignore
+2026-12-22 08:48:22,567 INFO  [org.keycloak.quarkus.runtime.storage.database.liquibase.QuarkusJpaUpdaterProvider] (main) Initializing database schema. Using changelog META-INF/jpa-changelog-master.xml
+#= ignore
+2026-12-22 08:48:30,209 INFO  [org.infinispan.CONTAINER] (main) ISPN000556: Starting user marshaller 'org.infinispan.commons.marshall.ImmutableProtoStreamMarshaller'
+#= ignore
+2026-12-22 08:48:30,581 INFO  [org.keycloak.connections.infinispan.DefaultInfinispanConnectionProviderFactory] (main) Node name: node_880213, Site name: null, Cluster name: ISPN
+#= ignore
+2026-12-22 08:48:30,894 INFO  [org.keycloak.models.workflow.WorkflowsEventListenerFactory] (main) Workflow runner task scheduled: next execution at 20:48:30, then every PT12H
+#= ignore
+2026-12-22 08:48:30,980 INFO  [org.keycloak.services] (main) KC-SERVICES0050: Initializing master realm
+#= ignore
+2026-12-22 08:48:34,439 INFO  [org.keycloak.services] (main) KC-SERVICES0077: Created temporary admin user with username mk-admin-zx81
+#= ignore
+2026-12-22 08:48:34,736 INFO  [org.keycloak.services.resources.KeycloakApplication] (main) Bootstrap completed in 14.073000 seconds
+#= ignore
+2026-12-22 08:48:34,952 INFO  [io.quarkus] (main) Keycloak 26.8.1 on JVM (powered by Quarkus 3.40.1) started in 24.242s. Listening on: http://0.0.0.0:8080
+#= ignore
+2026-12-22 08:48:34,953 INFO  [io.quarkus] (main) Profile dev activated. 
+#= ignore
+2026-12-22 08:48:34,953 INFO  [io.quarkus] (main) Installed features: [agroal, cdi, hibernate-orm, jdbc-h2, keycloak, narayana-jta, opentelemetry, rest, rest-jackson, smallrye-context-propagation, vertx]
+#= store action=keycloak.login result=allowed actor.subject=65ecf32d-b336-47f1-af9e-9ba6894397f3 object.kind=client object.id=admin-cli source_ip=172.16.0.1
+2026-12-22 08:48:47,557 INFO  [org.keycloak.events] (executor-thread-1) type="LOGIN", realmId="9cc8909c-df4d-4fdd-91ce-dc13fef1c13b", realmName="master", clientId="admin-cli", userId="65ecf32d-b336-47f1-af9e-9ba6894397f3", sessionId="MK-SESSION-zx81-1", ipAddress="172.16.0.1", refresh_token_provider_id="default", auth_method="openid-connect", token_id="onltro:MK-TOKEN-zx81-1", grant_type="password", refresh_token_type="Refresh", scope="email profile", refresh_token_id="MK-REFRESH-zx81-1", client_auth_method="client-secret", username="mk-admin-zx81", authSessionParentId="MK-SESSION-zx81-1", authSessionTabId="MK-TAB-zx81-1"
+#= store via.kind=token action=keycloak.admin.realm.create result=allowed actor.subject=65ecf32d-b336-47f1-af9e-9ba6894397f3 object.kind=realm object.id=mkrealm source_ip=172.16.0.1
+2026-12-22 08:48:49,161 INFO  [org.keycloak.events] (executor-thread-1) operationType="CREATE", realmId="9cc8909c-df4d-4fdd-91ce-dc13fef1c13b", realmName="master", clientId="322fabef-9ee9-412e-a3b7-d376398ae01b", userId="65ecf32d-b336-47f1-af9e-9ba6894397f3", ipAddress="172.16.0.1", resourceType="REALM", resourcePath="mkrealm"
+#= store via.kind=token action=keycloak.admin.client.create result=allowed actor.subject=65ecf32d-b336-47f1-af9e-9ba6894397f3 object.kind=client object.id=clients/a1f30456-4033-4bf4-a491-9850af873e9e source_ip=172.16.0.1
+2026-12-22 08:48:49,388 INFO  [org.keycloak.events] (executor-thread-1) operationType="CREATE", realmId="9cc8909c-df4d-4fdd-91ce-dc13fef1c13b", realmName="master", clientId="322fabef-9ee9-412e-a3b7-d376398ae01b", userId="65ecf32d-b336-47f1-af9e-9ba6894397f3", ipAddress="172.16.0.1", resourceType="CLIENT", resourcePath="clients/a1f30456-4033-4bf4-a491-9850af873e9e"
+#= store via.kind=token action=keycloak.admin.user.create result=allowed actor.subject=65ecf32d-b336-47f1-af9e-9ba6894397f3 object.kind=user object.id=users/8a4281df-b04c-4f15-8bbc-0ee18a9d03b1 source_ip=172.16.0.1
+2026-12-22 08:48:49,495 INFO  [org.keycloak.events] (executor-thread-1) operationType="CREATE", realmId="9cc8909c-df4d-4fdd-91ce-dc13fef1c13b", realmName="master", clientId="322fabef-9ee9-412e-a3b7-d376398ae01b", userId="65ecf32d-b336-47f1-af9e-9ba6894397f3", ipAddress="172.16.0.1", resourceType="USER", resourcePath="users/8a4281df-b04c-4f15-8bbc-0ee18a9d03b1"
+#= store via.kind=token action=keycloak.admin.group.create result=allowed actor.subject=65ecf32d-b336-47f1-af9e-9ba6894397f3 object.kind=group object.id=groups/af77c965-ea9f-4c70-a6ad-f24af009f8a4 source_ip=172.16.0.1
+2026-12-22 08:48:49,538 INFO  [org.keycloak.events] (executor-thread-1) operationType="CREATE", realmId="9cc8909c-df4d-4fdd-91ce-dc13fef1c13b", realmName="master", clientId="322fabef-9ee9-412e-a3b7-d376398ae01b", userId="65ecf32d-b336-47f1-af9e-9ba6894397f3", ipAddress="172.16.0.1", resourceType="GROUP", resourcePath="groups/af77c965-ea9f-4c70-a6ad-f24af009f8a4"
+#= ignore
+2026-12-22 08:48:49,679 WARN  [org.keycloak.protocol.oidc.endpoints.TokenEndpoint.full-scope-allowed] (executor-thread-1) Client 'mk-client' in the realm 'mkrealm' has 'Full scope allowed' switch enabled. This client switch is deprecated and will be removed in the future. Please update your client settings to disable the switch and configure needed roles, which this client application needs, to the client role scope
+#= store action=keycloak.login result=allowed actor.subject=8a4281df-b04c-4f15-8bbc-0ee18a9d03b1 object.kind=client object.id=mk-client source_ip=172.16.0.1
+2026-12-22 08:48:49,789 INFO  [org.keycloak.events] (executor-thread-1) type="LOGIN", realmId="b2b6fe3d-8322-406d-80fe-cdade4a1ac1e", realmName="mkrealm", clientId="mk-client", userId="8a4281df-b04c-4f15-8bbc-0ee18a9d03b1", sessionId="MK-SESSION-zx81-2", ipAddress="172.16.0.1", refresh_token_provider_id="default", auth_method="openid-connect", token_id="onrtro:MK-TOKEN-zx81-2", grant_type="password", refresh_token_type="Refresh", scope="openid email profile", refresh_token_id="MK-REFRESH-zx81-2", client_auth_method="client-secret", username="mk-user-zx81", authSessionParentId="MK-SESSION-zx81-2", authSessionTabId="MK-TAB-zx81-2"
+#= ignore
+2026-12-22 08:48:49,806 WARN  [org.keycloak.protocol.oidc.endpoints.TokenEndpoint.full-scope-allowed] (executor-thread-1) Client 'mk-client' in the realm 'mkrealm' has 'Full scope allowed' switch enabled. This client switch is deprecated and will be removed in the future. Please update your client settings to disable the switch and configure needed roles, which this client application needs, to the client role scope
+#= store action=keycloak.login_error result=refused outcome=user_not_found object.kind=client object.id=mk-client source_ip=172.16.0.1
+2026-12-22 08:48:49,852 WARN  [org.keycloak.events] (executor-thread-1) type="LOGIN_ERROR", realmId="b2b6fe3d-8322-406d-80fe-cdade4a1ac1e", realmName="mkrealm", clientId="mk-client", userId="null", ipAddress="172.16.0.1", error="user_not_found", auth_method="openid-connect", grant_type="password", client_auth_method="client-secret", username="mk-nouser-zx81"
+#= ignore
+2026-12-22 08:48:49,868 WARN  [org.keycloak.protocol.oidc.endpoints.TokenEndpoint.full-scope-allowed] (executor-thread-1) Client 'mk-client' in the realm 'mkrealm' has 'Full scope allowed' switch enabled. This client switch is deprecated and will be removed in the future. Please update your client settings to disable the switch and configure needed roles, which this client application needs, to the client role scope
+#= store action=keycloak.login_error result=refused outcome=invalid_user_credentials actor.subject=8a4281df-b04c-4f15-8bbc-0ee18a9d03b1 object.kind=client object.id=mk-client source_ip=172.16.0.1
+2026-12-22 08:48:49,918 WARN  [org.keycloak.events] (executor-thread-1) type="LOGIN_ERROR", realmId="b2b6fe3d-8322-406d-80fe-cdade4a1ac1e", realmName="mkrealm", clientId="mk-client", userId="8a4281df-b04c-4f15-8bbc-0ee18a9d03b1", ipAddress="172.16.0.1", error="invalid_user_credentials", auth_method="openid-connect", grant_type="password", client_auth_method="client-secret", username="mk-user-zx81"
+#= store action=keycloak.logout result=allowed actor.subject=8a4281df-b04c-4f15-8bbc-0ee18a9d03b1 object.kind=client object.id=mk-client source_ip=172.16.0.1
+2026-12-22 08:48:50,038 INFO  [org.keycloak.events] (executor-thread-1) type="LOGOUT", realmId="b2b6fe3d-8322-406d-80fe-cdade4a1ac1e", realmName="mkrealm", clientId="mk-client", userId="8a4281df-b04c-4f15-8bbc-0ee18a9d03b1", sessionId="MK-SESSION-zx81-2", ipAddress="172.16.0.1", client_auth_method="client-secret", authSessionParentId="MK-SESSION-zx81-2", authSessionTabId="MK-TAB-zx81-3"
+#= store action=keycloak.login result=allowed actor.subject=65ecf32d-b336-47f1-af9e-9ba6894397f3 object.kind=client object.id=admin-cli source_ip=172.16.0.1
+2026-12-22 08:48:50,139 INFO  [org.keycloak.events] (executor-thread-1) type="LOGIN", realmId="9cc8909c-df4d-4fdd-91ce-dc13fef1c13b", realmName="master", clientId="admin-cli", userId="65ecf32d-b336-47f1-af9e-9ba6894397f3", sessionId="MK-SESSION-zx81-3", ipAddress="172.16.0.1", refresh_token_provider_id="default", auth_method="openid-connect", token_id="onltro:MK-TOKEN-zx81-3", grant_type="password", refresh_token_type="Refresh", scope="email profile", refresh_token_id="MK-REFRESH-zx81-3", client_auth_method="client-secret", username="mk-admin-zx81", authSessionParentId="MK-SESSION-zx81-3", authSessionTabId="MK-TAB-zx81-4"
+#= store via.kind=token action=keycloak.admin.group_membership.create result=allowed actor.subject=65ecf32d-b336-47f1-af9e-9ba6894397f3 object.kind=group_membership object.id=users/8a4281df-b04c-4f15-8bbc-0ee18a9d03b1/groups/af77c965-ea9f-4c70-a6ad-f24af009f8a4 source_ip=172.16.0.1
+2026-12-22 08:48:50,208 INFO  [org.keycloak.events] (executor-thread-1) operationType="CREATE", realmId="9cc8909c-df4d-4fdd-91ce-dc13fef1c13b", realmName="master", clientId="322fabef-9ee9-412e-a3b7-d376398ae01b", userId="65ecf32d-b336-47f1-af9e-9ba6894397f3", ipAddress="172.16.0.1", resourceType="GROUP_MEMBERSHIP", resourcePath="users/8a4281df-b04c-4f15-8bbc-0ee18a9d03b1/groups/af77c965-ea9f-4c70-a6ad-f24af009f8a4", email="mk-email-zx81@example.invalid", username="mk-user-zx81"
+#= store via.kind=token action=keycloak.admin.group_membership.delete result=allowed actor.subject=65ecf32d-b336-47f1-af9e-9ba6894397f3 object.kind=group_membership object.id=users/8a4281df-b04c-4f15-8bbc-0ee18a9d03b1/groups/af77c965-ea9f-4c70-a6ad-f24af009f8a4 source_ip=172.16.0.1
+2026-12-22 08:48:50,264 INFO  [org.keycloak.events] (executor-thread-1) operationType="DELETE", realmId="9cc8909c-df4d-4fdd-91ce-dc13fef1c13b", realmName="master", clientId="322fabef-9ee9-412e-a3b7-d376398ae01b", userId="65ecf32d-b336-47f1-af9e-9ba6894397f3", ipAddress="172.16.0.1", resourceType="GROUP_MEMBERSHIP", resourcePath="users/8a4281df-b04c-4f15-8bbc-0ee18a9d03b1/groups/af77c965-ea9f-4c70-a6ad-f24af009f8a4", email="mk-email-zx81@example.invalid", username="mk-user-zx81"
+#= store action=keycloak.login result=allowed actor.subject=65ecf32d-b336-47f1-af9e-9ba6894397f3 object.kind=client object.id=admin-cli source_ip=172.16.0.1
+2026-12-22 08:55:24,784 INFO  [org.keycloak.events] (executor-thread-1) type="LOGIN", realmId="9cc8909c-df4d-4fdd-91ce-dc13fef1c13b", realmName="master", clientId="admin-cli", userId="65ecf32d-b336-47f1-af9e-9ba6894397f3", sessionId="MK-SESSION-zx81-4", ipAddress="172.16.0.1", refresh_token_provider_id="default", auth_method="openid-connect", token_id="onltro:MK-TOKEN-zx81-4", grant_type="password", refresh_token_type="Refresh", scope="email profile", refresh_token_id="MK-REFRESH-zx81-4", client_auth_method="client-secret", username="mk-admin-zx81", authSessionParentId="MK-SESSION-zx81-4", authSessionTabId="MK-TAB-zx81-5"
+#= store via.kind=token action=keycloak.admin.user.update result=allowed actor.subject=65ecf32d-b336-47f1-af9e-9ba6894397f3 object.kind=user object.id=users/8a4281df-b04c-4f15-8bbc-0ee18a9d03b1 source_ip=172.16.0.1
+2026-12-22 08:55:24,817 INFO  [org.keycloak.events] (executor-thread-1) operationType="UPDATE", realmId="9cc8909c-df4d-4fdd-91ce-dc13fef1c13b", realmName="master", clientId="322fabef-9ee9-412e-a3b7-d376398ae01b", userId="65ecf32d-b336-47f1-af9e-9ba6894397f3", ipAddress="172.16.0.1", resourceType="USER", resourcePath="users/8a4281df-b04c-4f15-8bbc-0ee18a9d03b1"
+#= ignore
+2026-12-22 08:55:24,825 WARN  [org.keycloak.protocol.oidc.endpoints.TokenEndpoint.full-scope-allowed] (executor-thread-1) Client 'mk-client' in the realm 'mkrealm' has 'Full scope allowed' switch enabled. This client switch is deprecated and will be removed in the future. Please update your client settings to disable the switch and configure needed roles, which this client application needs, to the client role scope
+#= store action=keycloak.login result=allowed actor.subject=8a4281df-b04c-4f15-8bbc-0ee18a9d03b1 object.kind=client object.id=mk-client source_ip=172.16.0.1
+2026-12-22 08:55:24,868 INFO  [org.keycloak.events] (executor-thread-1) type="LOGIN", realmId="b2b6fe3d-8322-406d-80fe-cdade4a1ac1e", realmName="mkrealm", clientId="mk-client", userId="8a4281df-b04c-4f15-8bbc-0ee18a9d03b1", sessionId="MK-SESSION-zx81-5", ipAddress="172.16.0.1", refresh_token_provider_id="default", auth_method="openid-connect", token_id="onrtro:MK-TOKEN-zx81-5", grant_type="password", refresh_token_type="Refresh", scope="openid email profile", refresh_token_id="MK-REFRESH-zx81-5", client_auth_method="client-secret", username="mk-user-zx81", authSessionParentId="MK-SESSION-zx81-5", authSessionTabId="MK-TAB-zx81-6"
+#= ignore
+2026-12-22 08:55:24,884 WARN  [org.keycloak.protocol.oidc.endpoints.TokenEndpoint.full-scope-allowed] (executor-thread-1) Client 'mk-client' in the realm 'mkrealm' has 'Full scope allowed' switch enabled. This client switch is deprecated and will be removed in the future. Please update your client settings to disable the switch and configure needed roles, which this client application needs, to the client role scope
+#= ignore
+2026-12-22 08:55:24,896 INFO  [org.keycloak.events] (executor-thread-1) type="REFRESH_TOKEN", realmId="b2b6fe3d-8322-406d-80fe-cdade4a1ac1e", realmName="mkrealm", clientId="mk-client", userId="8a4281df-b04c-4f15-8bbc-0ee18a9d03b1", sessionId="MK-SESSION-zx81-5", ipAddress="172.16.0.1", refresh_token_provider_id="default", token_id="onrtrt:MK-TOKEN-zx81-6", grant_type="refresh_token", refresh_token_type="Refresh", access_token_expiration_time="300", updated_refresh_token_id="MK-REFRESH-zx81-6", scope="openid email profile", age_of_refresh_token="0", refresh_token_id="MK-REFRESH-zx81-5", refresh_token_sub="8a4281df-b04c-4f15-8bbc-0ee18a9d03b1", client_auth_method="client-secret"
+#= store action=keycloak.login_error result=refused outcome=client_not_found object.kind=client source_ip=172.16.0.1
+2026-12-22 08:55:24,917 WARN  [org.keycloak.events] (executor-thread-1) type="LOGIN_ERROR", realmId="b2b6fe3d-8322-406d-80fe-cdade4a1ac1e", realmName="mkrealm", clientId="mk-noclient\"zx81\", userId="null", ipAddress="172.16.0.1", error="client_not_found", grant_type="password"
+#= reject keycloak.unparsed
+2026-12-22 08:56:00,101 INFO  [org.keycloak.events] (executor-thread-1) type="LOGIN", realmId="b2b6fe3d-8322-406d-80fe-cdade4a1ac1e", realmName="mkrealm", clientId="mk-client", userId="8a4281df-b04c-4f15-8bbc-0ee18a9d03b1", sessionId="MK-SESSION-zx81-90", refresh_token_provider_id="default", auth_method="openid-connect", token_id="onrtro:MK-TOKEN-zx81-90", grant_type="password", refresh_token_type="Refresh", scope="openid email profile", refresh_token_id="MK-REFRESH-zx81-90", client_auth_method="client-secret", username="mk-user-zx81", authSessionParentId="MK-SESSION-zx81-90", authSessionTabId="MK-TAB-zx81-90"
+#= store action=keycloak.login result=allowed actor.subject=8a4281df-b04c-4f15-8bbc-0ee18a9d03b1 object.kind=client object.id=mk-client source_ip=2001:db8::7
+2026-12-22 08:56:00,202 INFO  [org.keycloak.events] (executor-thread-1) type="LOGIN", realmId="b2b6fe3d-8322-406d-80fe-cdade4a1ac1e", realmName="mkrealm", clientId="mk-client", userId="8a4281df-b04c-4f15-8bbc-0ee18a9d03b1", sessionId="MK-SESSION-zx81-91", ipAddress="2001:db8::7", refresh_token_provider_id="default", auth_method="openid-connect", token_id="onrtro:MK-TOKEN-zx81-91", grant_type="password", refresh_token_type="Refresh", scope="openid email profile", refresh_token_id="MK-REFRESH-zx81-91", client_auth_method="client-secret", username="mk-user-zx81", authSessionParentId="MK-SESSION-zx81-91", authSessionTabId="MK-TAB-zx81-91"
+#= store action=keycloak.login result=allowed actor.subject=8a4281df-b04c-4f15-8bbc-0ee18a9d03b1 object.kind=client object.id=mk-client
+2026-12-22 08:56:00,303 INFO  [org.keycloak.events] (executor-thread-1) type="LOGIN", realmId="b2b6fe3d-8322-406d-80fe-cdade4a1ac1e", realmName="mkrealm", clientId="mk-client", userId="8a4281df-b04c-4f15-8bbc-0ee18a9d03b1", sessionId="MK-SESSION-zx81-92", ipAddress="unknown", refresh_token_provider_id="default", auth_method="openid-connect", token_id="onrtro:MK-TOKEN-zx81-92", grant_type="password", refresh_token_type="Refresh", scope="openid email profile", refresh_token_id="MK-REFRESH-zx81-92", client_auth_method="client-secret", username="mk-user-zx81", authSessionParentId="MK-SESSION-zx81-92", authSessionTabId="MK-TAB-zx81-92"
+#= ignore
+2026-12-22 08:56:00,404 INFO  [org.keycloak.services] (executor-thread-1) type="LOGIN", realmId="b2b6fe3d-8322-406d-80fe-cdade4a1ac1e", realmName="mkrealm", clientId="mk-client", userId="8a4281df-b04c-4f15-8bbc-0ee18a9d03b1", sessionId="MK-SESSION-zx81-93", ipAddress="172.16.0.1", refresh_token_provider_id="default", auth_method="openid-connect", token_id="onrtro:MK-TOKEN-zx81-93", grant_type="password", refresh_token_type="Refresh", scope="openid email profile", refresh_token_id="MK-REFRESH-zx81-93", client_auth_method="client-secret", username="mk-user-zx81", authSessionParentId="MK-SESSION-zx81-93", authSessionTabId="MK-TAB-zx81-93"
+#= store via.kind=token action=keycloak.admin.user_session.delete result=allowed actor.subject=65ecf32d-b336-47f1-af9e-9ba6894397f3 object.kind=user_session source_ip=172.16.0.1
+2026-12-22 08:56:00,505 INFO  [org.keycloak.events] (executor-thread-1) operationType="DELETE", realmId="9cc8909c-df4d-4fdd-91ce-dc13fef1c13b", realmName="master", clientId="322fabef-9ee9-412e-a3b7-d376398ae01b", userId="65ecf32d-b336-47f1-af9e-9ba6894397f3", ipAddress="172.16.0.1", resourceType="USER_SESSION", resourcePath="sessions/MK-SESSION-zx81-94"
+#= reject keycloak.unparsed
+2026-12-22T08:56:00.606Z INFO [org.keycloak.events] type="LOGIN", realmId="b2b6fe3d-8322-406d-80fe-cdade4a1ac1e", realmName="mkrealm", clientId="mk-client", userId="8a4281df-b04c-4f15-8bbc-0ee18a9d03b1", sessionId="MK-SESSION-zx81-95", ipAddress="172.16.0.1", username="mk-user-zx81", authSessionParentId="MK-SESSION-zx81-95", authSessionTabId="MK-TAB-zx81-95"
+#= reject keycloak.unparsed
+{"timestamp":"2026-12-22T08:56:00.707Z","sequence":9001,"loggerClassName":"org.jboss.logging.Logger","loggerName":"org.keycloak.events","level":"INFO","message":"type=\"LOGIN\", realmId=\"b2b6fe3d-8322-406d-80fe-cdade4a1ac1e\", realmName=\"mkrealm\", clientId=\"mk-client\", userId=\"8a4281df-b04c-4f15-8bbc-0ee18a9d03b1\", sessionId=\"MK-SESSION-zx81-96\", ipAddress=\"172.16.0.1\", username=\"mk-user-zx81\", authSessionParentId=\"MK-SESSION-zx81-96\", authSessionTabId=\"MK-TAB-zx81-96\"","threadName":"executor-thread-1","threadId":42,"mdc":{},"ndc":"","hostName":"keycloak-0","processName":"QuarkusEntryPoint","processId":1}

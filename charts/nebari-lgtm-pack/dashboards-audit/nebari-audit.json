@@ -1,0 +1,361 @@
+{
+  "annotations": {
+    "list": []
+  },
+  "description": "Health of the audit export: what waits, what fails, what is set aside, refused or rejected",
+  "editable": false,
+  "fiscalYearStartMonth": 0,
+  "graphTooltip": 1,
+  "links": [],
+  "panels": [
+    {
+      "id": 1,
+      "title": "Rows waiting",
+      "description": "Audit events Tapas has written and not yet sent to the audit log (tapas.audit.export.pending).",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "mimir"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 0
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 10
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "targets": [
+        {
+          "expr": "max(tapas_audit_export_pending)",
+          "legendFormat": "waiting",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "mimir"
+          },
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "title": "Age of the oldest waiting",
+      "description": "How long the oldest waiting event has waited (tapas.audit.export.oldest_age). The alert fires when it stays over 3 minutes for 5 minutes.",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "mimir"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 0
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "min": 0,
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 10,
+            "thresholdsStyle": {
+              "mode": "line"
+            }
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 180
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "targets": [
+        {
+          "expr": "max(tapas_audit_export_oldest_age)",
+          "legendFormat": "oldest",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "mimir"
+          },
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "title": "Failed sends",
+      "description": "Sends of audit events that failed: Tapas to the audit collector (tapas.audit.export.failures), and the audit collector to the audit Loki.",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "mimir"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 10
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "targets": [
+        {
+          "expr": "sum((tapas_audit_export_failures unless tapas_audit_export_failures offset $__rate_interval) or increase(tapas_audit_export_failures[$__rate_interval]))",
+          "legendFormat": "Tapas to the collector",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "mimir"
+          },
+          "refId": "A"
+        },
+        {
+          "expr": "sum((otelcol_exporter_send_failed_log_records{job=~\"(.+/)?nebari-audit-collector\",exporter=\"otlp_http/audit-loki\"} unless otelcol_exporter_send_failed_log_records{job=~\"(.+/)?nebari-audit-collector\",exporter=\"otlp_http/audit-loki\"} offset $__rate_interval and on (job, instance) (otelcol_process_uptime{job=~\"(.+/)?nebari-audit-collector\"} offset $__rate_interval or otelcol_process_uptime{job=~\"(.+/)?nebari-audit-collector\"} < $__rate_interval_ms / 1000 + 300)) or increase(otelcol_exporter_send_failed_log_records{job=~\"(.+/)?nebari-audit-collector\",exporter=\"otlp_http/audit-loki\"}[$__rate_interval]))",
+          "legendFormat": "collector to the audit Loki",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "mimir"
+          },
+          "refId": "B"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "title": "Set aside",
+      "description": "Audit events Tapas has set aside after the audit log refused them, waiting for an operator (tapas.audit.export.set_aside). Run javo audit set-aside list in the Tapas pod.",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "mimir"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 10
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "targets": [
+        {
+          "expr": "max(tapas_audit_export_set_aside)",
+          "legendFormat": "set aside",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "mimir"
+          },
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "title": "Refused reads",
+      "description": "Reads of the audit log that the audit route or the broker refused, by outcome (tapas.audit.read.refusals).",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "mimir"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 16
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 10
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "targets": [
+        {
+          "expr": "sum by (tapas_outcome) ((tapas_audit_read_refusals unless tapas_audit_read_refusals offset $__rate_interval) or increase(tapas_audit_read_refusals[$__rate_interval]))",
+          "legendFormat": "{{tapas_outcome}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "mimir"
+          },
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "title": "Rejects by app and rule",
+      "description": "Events the audit collector dropped because they break a rule of the format, by source app and rule. They are not stored and not set aside; the collector logs each one with its rule.",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "mimir"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 16
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 10
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "targets": [
+        {
+          "expr": "sum by (app, rule) (label_replace(label_replace(sum by (exporter) ((otelcol_exporter_sent_log_records{job=~\"(.+/)?nebari-audit-collector\",exporter=~\"debug/.+\"} unless otelcol_exporter_sent_log_records{job=~\"(.+/)?nebari-audit-collector\",exporter=~\"debug/.+\"} offset $__rate_interval and on (job, instance) (otelcol_process_uptime{job=~\"(.+/)?nebari-audit-collector\"} offset $__rate_interval or otelcol_process_uptime{job=~\"(.+/)?nebari-audit-collector\"} < $__rate_interval_ms / 1000 + 300)) or increase(otelcol_exporter_sent_log_records{job=~\"(.+/)?nebari-audit-collector\",exporter=~\"debug/.+\"}[$__rate_interval])), \"app\", \"$1\", \"exporter\", \"debug/([^.]+)\\\\..+\"), \"rule\", \"$1\", \"exporter\", \"debug/[^.]+\\\\.(.+)\"))",
+          "legendFormat": "{{app}} {{rule}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "mimir"
+          },
+          "refId": "A"
+        }
+      ]
+    }
+  ],
+  "schemaVersion": 39,
+  "tags": [
+    "nebari",
+    "audit"
+  ],
+  "templating": {
+    "list": []
+  },
+  "time": {
+    "from": "now-6h",
+    "to": "now"
+  },
+  "timepicker": {},
+  "timezone": "browser",
+  "title": "Nebari Audit Export",
+  "uid": "nebari-audit",
+  "version": 1
+}

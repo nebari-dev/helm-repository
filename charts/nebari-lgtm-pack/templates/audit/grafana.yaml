@@ -1,0 +1,535 @@
+{{- if include "nebari-lgtm-pack.audit.enabled" . }}
+{{- include "nebari-lgtm-pack.audit.validate" . }}
+{{- $collectorSelector := include "nebari-lgtm-pack.audit.collector.selectorLabels" . | fromYaml }}
+{{- $collectorLabels := list }}
+{{- $tapasSource := false }}
+{{- $keycloakSource := false }}
+{{- $v1Source := false }}
+{{- range (.Values.audit.sources | default list) }}
+{{- if eq (toString .app) "tapas" }}{{ $tapasSource = true }}{{ end }}
+{{- if eq (toString .format) "keycloak" }}{{ $keycloakSource = true }}{{ else }}{{ $v1Source = true }}{{ end }}
+{{- end }}
+{{- range $k, $v := $collectorSelector }}
+{{- $collectorLabels = append $collectorLabels (printf "%s=%s" $k $v) }}
+{{- end }}
+{{- $readerLabels := list }}
+{{- range $k, $v := (include "nebari-lgtm-pack.audit.keycloakReader.selectorLabels" . | fromYaml) }}
+{{- $readerLabels = append $readerLabels (printf "%s=%s" $k $v) }}
+{{- end }}
+# The audit export's health in Grafana: a dashboard and alert rules on the
+# metrics Tapas and the audit collector send to Mimir. Neither reads the audit
+# Loki, and Grafana gets no data source for it. The dashboard is in its own
+# directory of the chart (dashboards-audit/): templates/grafana-dashboards.yaml
+# loads every file in dashboards/, whatever audit.enabled says.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "nebari-lgtm-pack.fullname" . }}-audit-dashboard
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "nebari-lgtm-pack.labels" . | nindent 4 }}
+    grafana_dashboard: "1"
+  annotations:
+    grafana_folder: "Nebari"
+data:
+  nebari-audit.json: |-
+    {{- .Files.Get "dashboards-audit/nebari-audit.json" | nindent 4 }}
+---
+# Grafana-managed alert rules, in Grafana's file provisioning format. Grafana's
+# alerts init container copies them into its alerting folder before Grafana
+# starts (grafana.sidecar.alerts in values.yaml), so they load without the
+# admin password. A change takes effect when Grafana next restarts.
+# The first three read no data as OK: a quiet export, or nothing rejected
+# since the collector started. Two more fire when the series they read stop
+# arriving, so a dead path is not silent: Tapas's, with a source of app
+# tapas, and the audit collector's, with any source.
+{{- /*
+The comment above is rendered, so it stays as it is: without a keycloak source
+the render must not change. More exactly, the audit collector's absence rule
+comes with a v1 source, and a keycloak source adds five rules on the Keycloak
+reader's metrics.
+*/}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "nebari-lgtm-pack.fullname" . }}-audit-alerts
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "nebari-lgtm-pack.labels" . | nindent 4 }}
+    grafana_alert: "1"
+data:
+  nebari-audit.yaml: |
+    apiVersion: 1
+    groups:
+      - orgId: 1
+        name: nebari-audit
+        folder: Nebari
+        interval: 1m
+        rules:
+          # Over 3 minutes for 5 minutes: with Tapas's 60 s metric export and
+          # the 1m evaluation, the alert fires within 10 minutes of the oldest
+          # waiting event being written.
+          - uid: nebari-audit-oldest-waiting
+            title: Audit events are not being sent
+            condition: C
+            data:
+              - refId: A
+                relativeTimeRange: {from: 600, to: 0}
+                datasourceUid: mimir
+                model:
+                  refId: A
+                  datasource: {type: prometheus, uid: mimir}
+                  expr: max(tapas_audit_export_oldest_age)
+                  instant: true
+                  range: false
+              - refId: C
+                datasourceUid: __expr__
+                model:
+                  refId: C
+                  datasource: {type: __expr__, uid: __expr__}
+                  type: threshold
+                  expression: A
+                  conditions:
+                    - evaluator: {type: gt, params: [180]}
+            noDataState: OK
+            execErrState: Error
+            for: 5m
+            labels:
+              component: audit
+            annotations:
+              summary: The oldest audit event waiting in Tapas has waited over 3 minutes.
+              description: >-
+                Tapas keeps every audit event until the audit log accepts it, so
+                none is lost, but the audit log is behind. Check that the audit
+                collector and the audit Loki in namespace {{ .Release.Namespace }}
+                are running, then run `javo audit set-aside list` in the Tapas pod
+                to see whether events are being set aside. Dashboard: Nebari Audit
+                Export.
+          - uid: nebari-audit-set-aside
+            title: Audit events are set aside
+            condition: C
+            data:
+              - refId: A
+                relativeTimeRange: {from: 600, to: 0}
+                datasourceUid: mimir
+                model:
+                  refId: A
+                  datasource: {type: prometheus, uid: mimir}
+                  expr: max(tapas_audit_export_set_aside)
+                  instant: true
+                  range: false
+              - refId: C
+                datasourceUid: __expr__
+                model:
+                  refId: C
+                  datasource: {type: __expr__, uid: __expr__}
+                  type: threshold
+                  expression: A
+                  conditions:
+                    - evaluator: {type: gt, params: [0]}
+            noDataState: OK
+            execErrState: Error
+            for: 0s
+            labels:
+              component: audit
+            annotations:
+              summary: Tapas has set aside audit events that the audit log refused.
+              description: >-
+                They are not in the audit log and wait for an operator. Run
+                `javo audit set-aside list` in the Tapas pod to see them, then
+                retry or discard each with `javo audit set-aside retry` or
+                `javo audit set-aside discard`. Dashboard: Nebari Audit Export.
+          # A rejects counter appears at the collector's first reject of that
+          # app and rule, so increase() alone would miss it: a series new in
+          # the last 5 minutes counts with its whole value. Not after a gap in
+          # the collector's metrics, when old series look new: only if its
+          # uptime was there 5 minutes ago (no gap) or is under 10 minutes (it
+          # just started). A first reject during a gap is missed. job is the
+          # audit collector's service.name, after the pod's namespace and a
+          # slash where NIC's collector scrapes it (its k8sattributes sets
+          # service.namespace); instance is new at each start; app
+          # has no dot (a DNS label), so the exporter name splits at its first
+          # dot.
+          - uid: nebari-audit-rejects
+            title: Audit events were rejected
+            condition: C
+            data:
+              - refId: A
+                relativeTimeRange: {from: 600, to: 0}
+                datasourceUid: mimir
+                model:
+                  refId: A
+                  datasource: {type: prometheus, uid: mimir}
+                  expr: >-
+                    sum by (app, rule) (label_replace(label_replace(sum by (exporter) (
+                    (otelcol_exporter_sent_log_records{job=~"(.+/)?nebari-audit-collector",exporter=~"debug/.+"}
+                    unless otelcol_exporter_sent_log_records{job=~"(.+/)?nebari-audit-collector",exporter=~"debug/.+"} offset 5m
+                    and on (job, instance) (otelcol_process_uptime{job=~"(.+/)?nebari-audit-collector"} offset 5m
+                    or otelcol_process_uptime{job=~"(.+/)?nebari-audit-collector"} < 600))
+                    or increase(otelcol_exporter_sent_log_records{job=~"(.+/)?nebari-audit-collector",exporter=~"debug/.+"}[5m])),
+                    "app", "$1", "exporter", "debug/([^.]+)\\..+"),
+                    "rule", "$1", "exporter", "debug/[^.]+\\.(.+)"))
+                  instant: true
+                  range: false
+              - refId: C
+                datasourceUid: __expr__
+                model:
+                  refId: C
+                  datasource: {type: __expr__, uid: __expr__}
+                  type: threshold
+                  expression: A
+                  conditions:
+                    - evaluator: {type: gt, params: [0]}
+            noDataState: OK
+            execErrState: Error
+            for: 0s
+            labels:
+              component: audit
+            annotations:
+              summary: {{ `'The audit collector rejected events from {{ $labels.app }} that break rule {{ $labels.rule }}.'` }}
+              description: >-
+                They broke a rule of the audit event format, so they were not
+                stored, and the sender was told they were accepted: they are not
+                set aside either. Run `kubectl logs -n {{ .Release.Namespace }}
+                -l {{ join "," $collectorLabels }} -c collector`
+                to see each reject and its rule (with no field value), then fix
+                the sender. Dashboard: Nebari Audit Export.
+          # The paths themselves. absent_over_time over 5m, then 1m pending:
+          # each fires within 7 minutes of the last sample. The Tapas rule
+          # only with a source whose app is tapas: a deployment that sends
+          # from other apps only, or has not listed Tapas yet, would get it
+          # forever. The collector rule with any source.
+          {{- if $tapasSource }}
+          - uid: nebari-audit-tapas-metrics-missing
+            title: Tapas audit export metrics are missing
+            condition: C
+            data:
+              - refId: A
+                relativeTimeRange: {from: 600, to: 0}
+                datasourceUid: mimir
+                model:
+                  refId: A
+                  datasource: {type: prometheus, uid: mimir}
+                  expr: absent_over_time(tapas_audit_export_oldest_age[5m])
+                  instant: true
+                  range: false
+              - refId: C
+                datasourceUid: __expr__
+                model:
+                  refId: C
+                  datasource: {type: __expr__, uid: __expr__}
+                  type: threshold
+                  expression: A
+                  conditions:
+                    - evaluator: {type: gt, params: [0]}
+            noDataState: OK
+            execErrState: Error
+            for: 1m
+            labels:
+              component: audit
+            annotations:
+              summary: Mimir has had no audit export metrics from Tapas for 5 minutes.
+              description: >-
+                Without them the other audit alerts cannot fire. Check that Tapas
+                is running, that its audit export is on, and that it exports its
+                metrics to NIC's collector (its OTEL_* settings, such as
+                OTEL_EXPORTER_OTLP_ENDPOINT). Dashboard: Nebari Audit Export.
+          {{- end }}
+          {{- if $v1Source }}
+          - uid: nebari-audit-collector-metrics-missing
+            title: Audit collector metrics are missing
+            condition: C
+            data:
+              - refId: A
+                relativeTimeRange: {from: 600, to: 0}
+                datasourceUid: mimir
+                model:
+                  refId: A
+                  datasource: {type: prometheus, uid: mimir}
+                  expr: absent_over_time(otelcol_process_uptime{job=~"(.+/)?nebari-audit-collector"}[5m])
+                  instant: true
+                  range: false
+              - refId: C
+                datasourceUid: __expr__
+                model:
+                  refId: C
+                  datasource: {type: __expr__, uid: __expr__}
+                  type: threshold
+                  expression: A
+                  conditions:
+                    - evaluator: {type: gt, params: [0]}
+            noDataState: OK
+            execErrState: Error
+            for: 1m
+            labels:
+              component: audit
+            annotations:
+              summary: Mimir has had no metrics from the audit collector for 5 minutes.
+              description: >-
+                Without them rejects and failed sends to the audit Loki go
+                unseen. Check that the audit collector runs (`kubectl get pods
+                -n {{ .Release.Namespace }} -l {{ join "," $collectorLabels }}`),
+                and that NIC's collector may scrape its port 8888: its pods must
+                match `audit.collector.metricsScraper` (namespace and labels),
+                and they must scrape pods annotated prometheus.io/scrape.
+          {{- end }}
+          {{- if $keycloakSource }}
+          # The Keycloak reader's rules, only with a format keycloak source.
+          # Its metrics carry service.name nebari-audit-keycloak-reader (the
+          # end of its job label), so the rules above, which read the audit
+          # collector's job, do not count them. Rejects, as nebari-audit-rejects: a line
+          # in a format the reader does not know is rule keycloak.unparsed.
+          - uid: nebari-audit-keycloak-rejects
+            title: Keycloak audit events were rejected
+            condition: C
+            data:
+              - refId: A
+                relativeTimeRange: {from: 600, to: 0}
+                datasourceUid: mimir
+                model:
+                  refId: A
+                  datasource: {type: prometheus, uid: mimir}
+                  expr: >-
+                    sum by (app, rule) (label_replace(label_replace(sum by (exporter) (
+                    (otelcol_exporter_sent_log_records{job=~"(.+/)?nebari-audit-keycloak-reader",exporter=~"debug/.+"}
+                    unless otelcol_exporter_sent_log_records{job=~"(.+/)?nebari-audit-keycloak-reader",exporter=~"debug/.+"} offset 5m
+                    and on (job, instance) (otelcol_process_uptime{job=~"(.+/)?nebari-audit-keycloak-reader"} offset 5m
+                    or otelcol_process_uptime{job=~"(.+/)?nebari-audit-keycloak-reader"} < 600))
+                    or increase(otelcol_exporter_sent_log_records{job=~"(.+/)?nebari-audit-keycloak-reader",exporter=~"debug/.+"}[5m])),
+                    "app", "$1", "exporter", "debug/([^.]+)\\..+"),
+                    "rule", "$1", "exporter", "debug/[^.]+\\.(.+)"))
+                  instant: true
+                  range: false
+              - refId: C
+                datasourceUid: __expr__
+                model:
+                  refId: C
+                  datasource: {type: __expr__, uid: __expr__}
+                  type: threshold
+                  expression: A
+                  conditions:
+                    - evaluator: {type: gt, params: [0]}
+            noDataState: OK
+            execErrState: Error
+            for: 0s
+            labels:
+              component: audit
+            annotations:
+              summary: {{ `'The Keycloak reader rejected events from {{ $labels.app }} that break rule {{ $labels.rule }}.'` }}
+              description: >-
+                They were not stored, and Keycloak keeps no copy. Rule
+                keycloak.unparsed means a line of Keycloak's event logger the
+                reader could not read: check that Keycloak still writes its
+                events in the console format the chart reads (Keycloak's
+                version, its log format and its event listener's settings).
+                Any other rule means a Keycloak event broke the audit event
+                format. Run `kubectl logs -n {{ .Release.Namespace }}
+                -l {{ join "," $readerLabels }} -c reader`
+                to see each reject and its rule (with no field value).
+          # Keycloak events the audit Loki refused for good (any answer but
+          # 2xx, 429, 502, 503, 504 or none, which are retried with no time
+          # limit): the reader dropped them, and Keycloak keeps no copy.
+          # Counted by otlp_http/audit-loki.<app> with error.permanent true;
+          # a series new in the last 5 minutes counts with its whole value,
+          # as for rejects. error_type is not the HTTP status but the gRPC code
+          # name the reader maps it to (collector internal/statusutil
+          # v0.167.0, NewStatusFromMsgAndHTTPCode): 400 InvalidArgument, 401
+          # Unauthenticated, 403 PermissionDenied, 404 Unimplemented, any other
+          # (500 included) Unknown. The reader's log line of the drop has
+          # the HTTP status.
+          - uid: nebari-audit-keycloak-dropped
+            title: Keycloak audit events were dropped
+            condition: C
+            data:
+              - refId: A
+                relativeTimeRange: {from: 600, to: 0}
+                datasourceUid: mimir
+                model:
+                  refId: A
+                  datasource: {type: prometheus, uid: mimir}
+                  expr: >-
+                    sum by (app, error_type) (label_replace(sum by (exporter, error_type) (
+                    (otelcol_exporter_send_failed_log_records{job=~"(.+/)?nebari-audit-keycloak-reader",exporter=~"otlp_http/audit-loki\\..+",error_permanent="true"}
+                    unless otelcol_exporter_send_failed_log_records{job=~"(.+/)?nebari-audit-keycloak-reader",exporter=~"otlp_http/audit-loki\\..+",error_permanent="true"} offset 5m
+                    and on (job, instance) (otelcol_process_uptime{job=~"(.+/)?nebari-audit-keycloak-reader"} offset 5m
+                    or otelcol_process_uptime{job=~"(.+/)?nebari-audit-keycloak-reader"} < 600))
+                    or increase(otelcol_exporter_send_failed_log_records{job=~"(.+/)?nebari-audit-keycloak-reader",exporter=~"otlp_http/audit-loki\\..+",error_permanent="true"}[5m])),
+                    "app", "$1", "exporter", "otlp_http/audit-loki\\.(.+)"))
+                  instant: true
+                  range: false
+              - refId: C
+                datasourceUid: __expr__
+                model:
+                  refId: C
+                  datasource: {type: __expr__, uid: __expr__}
+                  type: threshold
+                  expression: A
+                  conditions:
+                    - evaluator: {type: gt, params: [0]}
+            noDataState: OK
+            execErrState: Error
+            for: 0s
+            labels:
+              component: audit
+            annotations:
+              summary: {{ `'The audit Loki refused Keycloak events from {{ $labels.app }} for good ({{ $labels.error_type }}).'` }}
+              description: >-
+                They are not in the audit log and are not sent again: Keycloak
+                keeps no copy. Run `kubectl logs -n {{ .Release.Namespace }}
+                -l {{ join "," $readerLabels }} -c reader`
+                to see each refusal and its status (with no field value), then
+                check the audit Loki in namespace {{ .Release.Namespace }}.
+                Dashboard: Nebari Audit Export.
+          # A reader that cannot deliver: the audit Loki gone, or the reader's
+          # DNS or egress rule not matching (audit.keycloakReader.dns). It
+          # retries with no time limit and counts nothing, so the rules above
+          # stay quiet, while Keycloak's lines wait in its log. Its sending
+          # queue (otelcol_exporter_queue_size, exporterhelper v0.167.0:
+          # memory_queue.go frees an item's room only when its send is done)
+          # then never empties; while it delivers, a scrape almost always finds
+          # it empty. Fires when one reader's queue has not been empty for 5
+          # minutes, then 1m pending: 6 to 8 minutes after it stops getting
+          # through. The kubelet (containerLogMaxSize 10Mi, containerLogMaxFiles
+          # 5 by default) compresses every rotated file but the newest, which
+          # the reader does not read, so a waiting line is lost once 10 to 20
+          # MiB more of Keycloak's log is written: about 19,000 event lines of
+          # about 550 bytes, 30 minutes at 10 a second. From about 40 lines a
+          # second that is less than 8 minutes, so before this fires.
+          - uid: nebari-audit-keycloak-stuck
+            title: The Keycloak reader is not getting events into the audit Loki
+            condition: C
+            data:
+              - refId: A
+                relativeTimeRange: {from: 600, to: 0}
+                datasourceUid: mimir
+                model:
+                  refId: A
+                  datasource: {type: prometheus, uid: mimir}
+                  expr: >-
+                    max by (app) (label_replace(min_over_time(otelcol_exporter_queue_size{job=~"(.+/)?nebari-audit-keycloak-reader",exporter=~"otlp_http/audit-loki\\..+"}[5m]),
+                    "app", "$1", "exporter", "otlp_http/audit-loki\\.(.+)"))
+                  instant: true
+                  range: false
+              - refId: C
+                datasourceUid: __expr__
+                model:
+                  refId: C
+                  datasource: {type: __expr__, uid: __expr__}
+                  type: threshold
+                  expression: A
+                  conditions:
+                    - evaluator: {type: gt, params: [0]}
+            noDataState: OK
+            execErrState: Error
+            for: 1m
+            labels:
+              component: audit
+            annotations:
+              summary: {{ `'The Keycloak reader has not got events from {{ $labels.app }} into the audit Loki for 5 minutes.'` }}
+              description: >-
+                It keeps trying, and Keycloak's event lines wait in its log
+                until the kubelet rotates and compresses them away (by default
+                after 10 to 20 MiB more of Keycloak's log), when they are lost.
+                From about 40 log lines a second that can be before this alert
+                fires: raise the kubelet's containerLogMaxSize on Keycloak's
+                nodes.
+                Run `kubectl logs -n {{ .Release.Namespace }}
+                -l {{ join "," $readerLabels }} -c reader`
+                to see why each send failed. Check that the audit Loki in
+                namespace {{ .Release.Namespace }} runs, and that the reader's
+                NetworkPolicy lets it look up names: `audit.keycloakReader.dns`
+                must match the cluster's DNS (NodeLocal DNSCache, for one, needs
+                another peer).
+          # Readers that read no Keycloak log: the source names no pod of the
+          # node, the node does not let them open the files, or Keycloak is not
+          # there. Nothing queues or fails then, and most often nothing is
+          # logged, so the rules above stay quiet.
+          # otelcol_fileconsumer_open_files (pkg/stanza/fileconsumer v0.167.0,
+          # no label of its own, marked development upstream: check it when the
+          # image is bumped) appears with the reader's first poll. It is 0 when
+          # nothing matches or can be opened, and counts a file as open between
+          # polls, while Keycloak is idle and while a send is retried. A reader
+          # on a node without Keycloak always shows 0, so this takes the highest
+          # of all. Fires 11 to 13 minutes after the last file is gone, sooner
+          # when no reader has had one since it started.
+          - uid: nebari-audit-keycloak-no-log
+            title: The Keycloak reader finds no Keycloak log
+            condition: C
+            data:
+              - refId: A
+                relativeTimeRange: {from: 600, to: 0}
+                datasourceUid: mimir
+                model:
+                  refId: A
+                  datasource: {type: prometheus, uid: mimir}
+                  expr: max(max_over_time(otelcol_fileconsumer_open_files{job=~"(.+/)?nebari-audit-keycloak-reader"}[10m]))
+                  instant: true
+                  range: false
+              - refId: C
+                datasourceUid: __expr__
+                model:
+                  refId: C
+                  datasource: {type: __expr__, uid: __expr__}
+                  type: threshold
+                  expression: A
+                  conditions:
+                    - evaluator: {type: lt, params: [1]}
+            noDataState: OK
+            execErrState: Error
+            for: 1m
+            labels:
+              component: audit
+            annotations:
+              summary: No Keycloak reader has a Keycloak log file open, so no Keycloak event is stored.
+              description: >-
+                Check that Keycloak runs: this fires too when it does not. Check
+                its entry in `audit.sources`: `namespace`, `pod` (the start of
+                its pod names) and `container` must match Keycloak's log folder
+                on its node, /var/log/pods/<namespace>_<pod name>_<uid>/<container>.
+                Check that a reader runs on that node (`kubectl get pods
+                -n {{ .Release.Namespace }} -l {{ join "," $readerLabels }} -o wide`;
+                if not, set `audit.keycloakReader.tolerations`), and that the
+                node lets it open the files: SELinux, for one, can deny it, and
+                the reader's log may say nothing. This alert takes all readers
+                and sources together, so it does not catch one bad node among several,
+                or one of two keycloak sources.
+          # The reader's path itself, as for the audit collector.
+          - uid: nebari-audit-keycloak-metrics-missing
+            title: Keycloak reader metrics are missing
+            condition: C
+            data:
+              - refId: A
+                relativeTimeRange: {from: 600, to: 0}
+                datasourceUid: mimir
+                model:
+                  refId: A
+                  datasource: {type: prometheus, uid: mimir}
+                  expr: absent_over_time(otelcol_process_uptime{job=~"(.+/)?nebari-audit-keycloak-reader"}[5m])
+                  instant: true
+                  range: false
+              - refId: C
+                datasourceUid: __expr__
+                model:
+                  refId: C
+                  datasource: {type: __expr__, uid: __expr__}
+                  type: threshold
+                  expression: A
+                  conditions:
+                    - evaluator: {type: gt, params: [0]}
+            noDataState: OK
+            execErrState: Error
+            for: 1m
+            labels:
+              component: audit
+            annotations:
+              summary: Mimir has had no metrics from the Keycloak reader for 5 minutes.
+              description: >-
+                Without them Keycloak events it rejected or dropped go unseen.
+                Check that the Keycloak reader runs (`kubectl get pods
+                -n {{ .Release.Namespace }} -l {{ join "," $readerLabels }}`;
+                it runs as root, so the namespace must admit privileged pods),
+                and that NIC's collector may scrape its port 8888: its pods must
+                match `audit.collector.metricsScraper` (namespace and labels),
+                and they must scrape pods annotated prometheus.io/scrape.
+          {{- end }}
+{{- end }}
