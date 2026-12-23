@@ -1,0 +1,177 @@
+{{- if include "nebari-lgtm-pack.audit.keycloakReader.enabled" . }}
+{{- include "nebari-lgtm-pack.audit.validate" . }}
+{{- $name := include "nebari-lgtm-pack.audit.keycloakReader.fullname" . }}
+{{- $collector := .Values.audit.collector }}
+{{- $reader := .Values.audit.keycloakReader }}
+{{- $loki := .Subcharts.lokiAudit }}
+# The Keycloak reader: an OpenTelemetry collector of its own, apart from the
+# audit collector, for the format keycloak sources. It reads Keycloak's event
+# lines from the node's pod logs, applies the same rules as the collector, and
+# sends the events to the audit Loki. Reading those files needs root and the
+# node's /var/log/pods, so it takes nothing from the network: no Service, and
+# its NetworkPolicy admits only the scraper of its metrics. It needs nothing
+# from the Kubernetes API, so it has no role and mounts no token.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "nebari-lgtm-pack.audit.keycloakReader.labels" . | nindent 4 }}
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "nebari-lgtm-pack.audit.keycloakReader.labels" . | nindent 4 }}
+data:
+  config.yaml: |
+    {{- include "nebari-lgtm-pack.audit.keycloakReader.config" . | nindent 4 }}
+---
+# Its metrics port (8888) for the scraper only; out, only the audit Loki's
+# HTTP port and DNS.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "nebari-lgtm-pack.audit.keycloakReader.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "nebari-lgtm-pack.audit.keycloakReader.selectorLabels" . | nindent 6 }}
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - {{- tpl (toYaml $collector.metricsScraper) . | nindent 10 }}
+      ports:
+        - port: 8888
+          protocol: TCP
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ include "loki.namespace" $loki }}
+          podSelector:
+            matchLabels:
+              {{- include "loki.selectorLabels" $loki | nindent 14 }}
+              app.kubernetes.io/component: single-binary
+      ports:
+        - port: {{ $loki.Values.loki.server.http_listen_port }}
+          protocol: TCP
+    - to:
+        - {{- tpl (toYaml $reader.dns) . | nindent 10 }}
+      ports:
+        - port: 53
+          protocol: UDP
+        - port: 53
+          protocol: TCP
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "nebari-lgtm-pack.audit.keycloakReader.labels" . | nindent 4 }}
+spec:
+  selector:
+    matchLabels:
+      {{- include "nebari-lgtm-pack.audit.keycloakReader.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "nebari-lgtm-pack.audit.keycloakReader.selectorLabels" . | nindent 8 }}
+      annotations:
+        checksum/config: {{ include "nebari-lgtm-pack.audit.keycloakReader.config" . | sha256sum }}
+        # NIC's collector scrapes the reader's own metrics (reject counts,
+        # dropped events) and sends them to Mimir, for the audit alerts.
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8888"
+    spec:
+      serviceAccountName: {{ $name }}
+      automountServiceAccountToken: false
+      {{- with $reader.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $reader.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $reader.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        # The node's pod log files are root's and not readable by others:
+        # root reads them as their owner, with no capability.
+        runAsNonRoot: false
+        runAsUser: 0
+        runAsGroup: 0
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: reader
+          image: "{{ $collector.image.repository }}:{{ $collector.image.tag }}"
+          imagePullPolicy: IfNotPresent
+          args:
+            - --config=/conf/config.yaml
+            # The reader waits until each line's event is stored or dropped
+            # before it reads on and keeps its place (F8).
+            - --feature-gates=stanza.synchronousLogEmitter
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          ports:
+            - name: metrics
+              containerPort: 8888
+              protocol: TCP
+            - name: health
+              containerPort: 13133
+              protocol: TCP
+          readinessProbe:
+            httpGet:
+              path: /
+              port: health
+          livenessProbe:
+            httpGet:
+              path: /
+              port: health
+          resources:
+            {{- toYaml $reader.resources | nindent 12 }}
+          volumeMounts:
+            - name: config
+              mountPath: /conf
+              readOnly: true
+            - name: pod-logs
+              mountPath: /var/log/pods
+              readOnly: true
+            - name: positions
+              mountPath: /var/lib/keycloak-reader
+      volumes:
+        - name: config
+          configMap:
+            name: {{ $name }}
+        # Keycloak's container logs on this node; the reader's include path
+        # keeps it to Keycloak's own container in its namespace.
+        - name: pod-logs
+          hostPath:
+            path: /var/log/pods
+            type: Directory
+        # Where the reader keeps its place, so that a restart neither repeats
+        # nor skips a line.
+        - name: positions
+          hostPath:
+            path: {{ printf "%s/%s/%s" $reader.positionHostPath .Release.Namespace .Release.Name }}
+            type: DirectoryOrCreate
+{{- end }}

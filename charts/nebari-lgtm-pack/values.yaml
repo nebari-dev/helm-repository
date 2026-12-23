@@ -246,7 +246,15 @@ grafana:
     # Watch ConfigMaps only, on every sidecar including those off by default:
     # Grafana has no permission to read Secrets. To use a password in a
     # datasource, see the Dashboards page in docs/.
+    # Alert rules are files that Grafana reads when it starts, so the sidecar
+    # copies them in as an init container, before Grafana starts, and calls no
+    # API: rules still load after an admin changes the password in the UI.
+    # A rule change, or turning audit.enabled on, takes effect when Grafana
+    # next restarts. With audit.enabled off, no ConfigMap carries the label and
+    # nothing is loaded.
     alerts:
+      enabled: true
+      initAlerts: true
       resource: configmap
     notifiers:
       resource: configmap
@@ -410,6 +418,370 @@ loki:
     persistence:
       size: 10Gi
   # Disable components not needed in single-binary mode
+  read:
+    replicas: 0
+  write:
+    replicas: 0
+  backend:
+    replicas: 0
+  gateway:
+    enabled: false
+  chunksCache:
+    enabled: false
+  resultsCache:
+    enabled: false
+
+# =============================================================================
+# Audit Loki (off by default)
+# =============================================================================
+# With audit.enabled, the chart deploys a second single-binary Loki that holds
+# only audit events: kept for a year, no deletion on request, and no object in
+# common with the shared Loki above. Grafana gets no data source for it. Only
+# the audit collector may write to it and only the gateway's proxy may read
+# from it (templates/audit/loki-networkpolicy.yaml).
+audit:
+  enabled: false
+  # Who the audit Loki's NetworkPolicy admits to its HTTP port (3100). Both are
+  # NetworkPolicy peers; values are passed through tpl. A peer without a
+  # namespaceSelector is in the release's namespace.
+  lokiAccess:
+    # The audit collector, which writes.
+    collector:
+      podSelector:
+        matchLabels:
+          app.kubernetes.io/name: audit-collector
+          app.kubernetes.io/instance: "{{ .Release.Name }}"
+    # The Keycloak reader, which writes; admitted only with a format keycloak
+    # source.
+    keycloakReader:
+      podSelector:
+        matchLabels:
+          app.kubernetes.io/name: audit-keycloak-reader
+          app.kubernetes.io/instance: "{{ .Release.Name }}"
+    # The gateway's proxy, which reads through the audit route. The default
+    # matches Envoy Gateway's proxies in its default namespace.
+    gateway:
+      namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: envoy-gateway-system
+      podSelector:
+        matchLabels:
+          app.kubernetes.io/managed-by: envoy-gateway
+          app.kubernetes.io/component: proxy
+  # The applications that may send audit events, one entry each:
+  #   - namespace: the namespace its pods run in (a DNS label)
+  #     app: its name in the audit log (a DNS label, unique in this list)
+  #     format: v1 (the audit event format, over OTLP/HTTP)
+  #     port: the collector port it sends to (1024 to 65535, unique in this list)
+  # Each entry gets its own receiver on its own port, and only its namespace may
+  # reach that port. Every event that arrives there gets app as its name,
+  # whatever the sender says. The application sends to
+  # http://<release>-audit-collector.<release namespace>:<port>/v1/logs.
+  #
+  # Keycloak is listed as
+  #   - namespace: the namespace Keycloak runs in
+  #     app: its name in the audit log
+  #     format: keycloak
+  #     pod: the start of Keycloak's pod names (default keycloak-keycloakx-,
+  #       NIC's Keycloak: the keycloakx chart as release keycloak)
+  #     container: Keycloak's container (default keycloak)
+  # with no port. The Keycloak reader (keycloakReader below), a DaemonSet of
+  # its own apart from the collector, reads on each node the logs of that
+  # container only, in those pods of that namespace only: not a sidecar's, nor
+  # those of a pod with another name. Whoever may create pods in Keycloak's
+  # namespace can still write events, from a pod with the same name prefix and
+  # container name: keep that right to those who run Keycloak. It takes
+  # Keycloak's event lines (sign-in, failed sign-in, sign-out and admin
+  # events), applies the same rules as the collector, and stores them without
+  # username or email in the audit Loki. If no reader finds such a log (a wrong
+  # namespace, pod or container, or files the node does not let it open),
+  # nebari-audit-keycloak-no-log fires.
+  # Its pods mount the node's /var/log/pods read-only, keep their place under
+  # keycloakReader.positionHostPath, and run as root, with no capability, to
+  # read the log files; it listens on no port but its metrics and health.
+  # Pod Security Admission: a hostPath volume is allowed only at the
+  # privileged level, which is set on a whole namespace. Once a keycloak
+  # source is listed, the release namespace (and so every pod in it: Grafana,
+  # Mimir, both Lokis, the collector) must be labelled
+  # pod-security.kubernetes.io/enforce: privileged. If it enforces baseline or
+  # restricted instead, the DaemonSet is refused its pods: no Keycloak event
+  # is read, and nebari-audit-keycloak-metrics-missing fires. Nothing
+  # else stops: the collector, Tapas's events and the rest of the release run
+  # as before. Keycloak must log its successful events at info, which is
+  # not its default: set
+  # KC_SPI_EVENTS_LISTENER__JBOSS_LOGGING__SUCCESS_LEVEL=info on it. A line of
+  # the logger org.keycloak.events in a format the reader does not know is
+  # counted as a reject (rule keycloak.unparsed), not dropped unseen.
+  # A Keycloak event is lost, and Keycloak keeps no copy, when the audit Loki
+  # refuses it for good (counted and alerted), when the kubelet rotates and
+  # compresses its line away while the audit Loki is down, when a Keycloak pod
+  # is removed before the reader has read its log (the kubelet deletes the
+  # pod's log folder with it, so a Keycloak rollout while the audit Loki is
+  # down can lose what waits), or when this node's reader is more than the
+  # audit Loki's out-of-order window (half of lokiAudit's max_chunk_age: 24h)
+  # behind another node's for the same app, as after a long outage of one node
+  # with Keycloak on several: the audit Loki refuses those with a 400 (counted
+  # and alerted). It can refuse the older lines of one node's backlog too, when
+  # that is in several files (the current log and a rotated one, or a previous
+  # container's) with lines further apart than that window, as the reader reads
+  # them at the same time: so nebari-audit-keycloak-dropped can fire once when
+  # the source is first listed.
+  # nebari-audit-keycloak-stuck fires 6 to 8 minutes after the reader stops
+  # getting through, and with the kubelet's defaults a waiting line is rotated
+  # away after 10 to 20 MiB more of Keycloak's log. From about 40 log lines a
+  # second (every line of Keycloak's log counts) that is before the alert:
+  # raise the kubelet's containerLogMaxSize on Keycloak's nodes. List it only
+  # once Grafana sign-in is restricted (nebari-dev/lgtm-pack#41): the raw
+  # lines, with usernames, also reach the shared Loki.
+  # With no v1 entry, the audit collector is not rendered; with no keycloak
+  # entry, the Keycloak reader is not.
+  sources: []
+  # The audit collector (templates/audit/collector.yaml), a DaemonSet that
+  # takes events from the sources, drops what breaks the format's rules, and
+  # writes the rest to the audit Loki.
+  collector:
+    image:
+      repository: docker.io/otel/opentelemetry-collector-k8s
+      tag: "0.167.0"
+    resources:
+      requests:
+        cpu: 50m
+        memory: 64Mi
+      limits:
+        memory: 256Mi
+    # Wait before the collector listens, so that its NetworkPolicy applies
+    # first, as the audit Loki does (lokiAudit.singleBinary.initContainers).
+    initContainers:
+      - name: wait-for-network-policy
+        image: docker.io/library/busybox:1.37.0
+        command: ["sleep", "10"]
+        securityContext:
+          runAsNonRoot: true
+          runAsUser: 10001
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop:
+              - ALL
+          seccompProfile:
+            type: RuntimeDefault
+        resources:
+          requests:
+            cpu: 10m
+            memory: 8Mi
+          limits:
+            memory: 16Mi
+    # Who its NetworkPolicy admits to its own metrics port (8888): the reject
+    # counts and failed sends behind the audit dashboard and alerts. Its pods
+    # are annotated prometheus.io/scrape, which NIC's collector scrapes and
+    # sends to Mimir. A NetworkPolicy peer, passed through tpl. The default
+    # matches the pods of NIC's collector (the opentelemetry-collector chart,
+    # release opentelemetry-collector, daemonset mode) in
+    # otelCollectorOverrides.namespace.
+    metricsScraper:
+      namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: "{{ .Values.otelCollectorOverrides.namespace }}"
+      podSelector:
+        matchLabels:
+          app.kubernetes.io/name: opentelemetry-collector
+          app.kubernetes.io/instance: opentelemetry-collector
+          component: agent-collector
+  # The audit route (templates/audit/route.yaml): the only way to read the audit
+  # Loki from outside the cluster. An Envoy Gateway HTTPRoute on a hostname of
+  # its own forwards GET /loki/api/v1/query_range, and nothing else, to the
+  # audit Loki, behind a SecurityPolicy that requires a JWT from issuer whose
+  # aud holds audience and whose groups claim holds one of groups. No token,
+  # or one that fails verification, is 401; a valid token outside the groups is
+  # 403, and so is a token for another audience; any other path or method is
+  # 404. Tapas reads it as config.audit.read.url.
+  # The route renders only when hostname is set (with audit.enabled). Once
+  # hostname or issuer is set, the render fails when hostname, issuer,
+  # audience, groups, timeout or parentRef is empty or cannot work, so the
+  # route never renders without its check.
+  route:
+    # hostname: audit.example.com
+    # The issuer's URL, as it appears in the token's iss claim, for example
+    # https://keycloak.example.com/realms/nebari. Must be https, with no
+    # trailing slash.
+    # issuer: ""
+    # Allow an http issuer and jwksURI. Only for keys fetched over a network
+    # you trust, such as an in-cluster test Keycloak: whoever can answer an
+    # http JWKS address can supply signing keys, and so any token.
+    allowInsecureIssuer: false
+    # Must be the audience Tapas asks for (agentTokens.services[audit] and
+    # config.audit.read.service). If they differ, auditors are told they are
+    # not auditors (403).
+    audience: audit
+    # Full group paths: the Keycloak groups mapper must send them (full.path
+    # on). With bare names, a subgroup named auditors anywhere in the realm
+    # would match. A deployment whose mapper cannot send full paths sets this
+    # list itself.
+    groups:
+      - /auditors
+    # The route answers 504 after this long. Keep it above the audit Loki's
+    # lokiAudit.loki.limits_config.query_timeout (25s), and Tapas's time per
+    # window below it. A Gateway API duration, such as 30s or 1m.
+    timeout: 30s
+    # Where Envoy fetches the issuer's signing keys. Empty means Keycloak's:
+    # <issuer>/protocol/openid-connect/certs. Must be https. Envoy checks its
+    # certificate against its own system CA bundle only: under a private CA
+    # the keys cannot be fetched and every call is 401. This chart has no
+    # setting for a private CA yet.
+    jwksURI: ""
+    # The Gateway listener the route attaches to. The listener must admit
+    # routes from this release's namespace and serve the hostname.
+    parentRef:
+      name: nebari-gateway
+      namespace: envoy-gateway-system
+      sectionName: https
+  # The Keycloak reader (templates/audit/keycloak-reader.yaml), rendered only
+  # with a format keycloak source: a DaemonSet that reads Keycloak's event
+  # lines on each node and sends the events to the audit Loki. It runs
+  # collector.image and is scraped as the collector is (collector.metricsScraper,
+  # prometheus.io/scrape), with service.name nebari-audit-keycloak-reader.
+  keycloakReader:
+    resources:
+      requests:
+        cpu: 50m
+        memory: 64Mi
+      limits:
+        memory: 256Mi
+    # The folder on each node where the reader keeps its place in Keycloak's
+    # logs, so that a restart neither repeats nor skips a line. The chart uses
+    # <this>/<release namespace>/<release>. An absolute path with no . or ..
+    # part; the reader writes there as root.
+    positionHostPath: /var/lib/nebari-audit-keycloak-reader
+    # Where it runs. A DaemonSet reads only the logs of its own node, so it
+    # must run on every node Keycloak can run on: give it the tolerations
+    # (and any nodeSelector or affinity) Keycloak's pods have. Empty by
+    # default, as NIC's Keycloak has none.
+    tolerations: []
+    nodeSelector: {}
+    affinity: {}
+    # Where its NetworkPolicy lets it look up names (it may reach only these
+    # and the audit Loki). A cluster whose pods resolve through another DNS,
+    # such as NodeLocal DNSCache (a link-local address on each node), must set
+    # it, or the reader cannot reach the audit Loki: it then keeps retrying,
+    # and nebari-audit-keycloak-stuck fires. A NetworkPolicy peer; the default
+    # is the cluster's DNS pods, labelled k8s-app: kube-dns, in kube-system.
+    dns:
+      namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: kube-system
+      podSelector:
+        matchLabels:
+          k8s-app: kube-dns
+
+# All values under this key are passed to the audit Loki, the same loki
+# subchart as above under another name. Rendered only with audit.enabled.
+# Ref: https://github.com/grafana-community/helm-charts/tree/main/charts/loki
+lokiAudit:
+  # Its own name, so that none of its objects takes a name of the shared Loki's.
+  nameOverride: audit-loki
+  # A single binary (the Loki chart also accepts its old name, SingleBinary).
+  deploymentMode: Monolithic
+  # Must stay false: it is the second condition key of this dependency (see
+  # Chart.yaml), and a single-binary Loki has no use for the rollout-operator.
+  rollout_operator:
+    enabled: false
+  # No rules sidecar, which would read every Secret in the cluster.
+  sidecar:
+    rules:
+      enabled: false
+  # No canary and no chart test: both would write to or read from it.
+  lokiCanary:
+    enabled: false
+  test:
+    enabled: false
+  loki:
+    # The same Loki as the shared one. This dependency is another version of
+    # the Loki chart (see Chart.yaml); the pin keeps the two Lokis on one image
+    # when either chart is bumped.
+    image:
+      tag: 3.7.11
+    auth_enabled: false
+    # As the shared Loki: one replica has no ring to join, and a slow start
+    # must not crash-loop it after about four minutes of failed joins.
+    extraMemberlistConfig:
+      abort_if_cluster_join_fails: false
+    commonConfig:
+      replication_factor: 1
+    schemaConfig:
+      configs:
+        - from: "2024-01-01"
+          store: tsdb
+          object_store: filesystem
+          schema: v13
+          index:
+            prefix: index_
+            period: 24h
+    # Give it storage of its own (for example a bucket that only it uses).
+    storage:
+      type: filesystem
+    ingester:
+      # Loki accepts an entry up to half of this behind the newest entry of its
+      # stream: a 24h out-of-order window.
+      max_chunk_age: 48h
+    querier:
+      query_ingesters_within: 0
+    compactor:
+      retention_enabled: true
+      delete_request_store: filesystem
+    limits_config:
+      retention_period: 8760h
+      # No deletion on request: the delete API answers 403.
+      deletion_mode: disabled
+      reject_old_samples: true
+      reject_old_samples_max_age: 8784h
+      max_query_length: 8800h
+      # A year's query split by hour is too slow; by day it is not.
+      split_queries_by_interval: 24h
+      # Below the audit route's request timeout (30s).
+      query_timeout: 25s
+      # Without these Loki adds a service_name label and a detected_level field.
+      discover_service_name: []
+      discover_log_levels: false
+      # The only stream label is app.
+      otlp_config:
+        resource_attributes:
+          ignore_defaults: true
+          attributes_config:
+            - action: index_label
+              attributes:
+                - app
+  singleBinary:
+    replicas: 1
+    # Required: events it has accepted and not yet written to object storage
+    # are on this volume, and nothing sends them again.
+    persistence:
+      enabled: true
+      size: 10Gi
+      # Must stay false: with it, turning audit off, uninstalling or scaling
+      # to 0 deletes the volume and every event on it.
+      enableStatefulSetAutoDeletePVC: false
+    # Wait before Loki listens, so that its NetworkPolicy applies first: some
+    # network plugins admit every connection to a pod that has just started.
+    initContainers:
+      - name: wait-for-network-policy
+        image: docker.io/library/busybox:1.37.0
+        command: ["sleep", "10"]
+        securityContext:
+          runAsNonRoot: true
+          runAsUser: 10001
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop:
+              - ALL
+          seccompProfile:
+            type: RuntimeDefault
+        resources:
+          requests:
+            cpu: 10m
+            memory: 8Mi
+          limits:
+            memory: 16Mi
   read:
     replicas: 0
   write:

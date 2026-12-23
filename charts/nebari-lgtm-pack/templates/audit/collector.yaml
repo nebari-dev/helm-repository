@@ -1,0 +1,128 @@
+{{- $v1 := list }}
+{{- range ((.Values.audit | default dict).sources | default list) }}
+{{- if ne (toString .format) "keycloak" }}{{ $v1 = append $v1 . }}{{ end }}
+{{- end }}
+{{- if and (include "nebari-lgtm-pack.audit.enabled" .) $v1 }}
+{{- include "nebari-lgtm-pack.audit.validate" . }}
+{{- $name := include "nebari-lgtm-pack.audit.collector.fullname" . }}
+{{- $collector := .Values.audit.collector }}
+# The audit collector: an OpenTelemetry collector of this pack's own that takes
+# audit events from the applications in audit.sources and is the only writer
+# the audit Loki admits. It shares no config with NIC's collector. It needs
+# nothing from the Kubernetes API, so it has no role and mounts no token.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "nebari-lgtm-pack.audit.collector.labels" . | nindent 4 }}
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "nebari-lgtm-pack.audit.collector.labels" . | nindent 4 }}
+data:
+  config.yaml: |
+    {{- include "nebari-lgtm-pack.audit.collector.config" . | nindent 4 }}
+---
+# One port per source. A source sends to http://<this service>:<its port>/v1/logs.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "nebari-lgtm-pack.audit.collector.labels" . | nindent 4 }}
+spec:
+  selector:
+    {{- include "nebari-lgtm-pack.audit.collector.selectorLabels" . | nindent 4 }}
+  ports:
+    {{- range $v1 }}
+    - name: otlp-{{ int .port }}
+      port: {{ int .port }}
+      targetPort: {{ int .port }}
+      protocol: TCP
+    {{- end }}
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "nebari-lgtm-pack.audit.collector.labels" . | nindent 4 }}
+spec:
+  selector:
+    matchLabels:
+      {{- include "nebari-lgtm-pack.audit.collector.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "nebari-lgtm-pack.audit.collector.selectorLabels" . | nindent 8 }}
+      annotations:
+        checksum/config: {{ include "nebari-lgtm-pack.audit.collector.config" . | sha256sum }}
+        # NIC's collector scrapes the collector's own metrics (reject counts,
+        # failed sends) and sends them to Mimir, for the audit dashboard and
+        # alerts. Its NetworkPolicy admits only audit.collector.metricsScraper.
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8888"
+    spec:
+      serviceAccountName: {{ $name }}
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      # Wait before the collector listens, so that its NetworkPolicy applies first.
+      initContainers:
+        {{- toYaml $collector.initContainers | nindent 8 }}
+      containers:
+        - name: collector
+          image: "{{ $collector.image.repository }}:{{ $collector.image.tag }}"
+          imagePullPolicy: IfNotPresent
+          args:
+            - --config=/conf/config.yaml
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          ports:
+            {{- range $v1 }}
+            - name: otlp-{{ int .port }}
+              containerPort: {{ int .port }}
+              protocol: TCP
+            {{- end }}
+            - name: metrics
+              containerPort: 8888
+              protocol: TCP
+            - name: health
+              containerPort: 13133
+              protocol: TCP
+          readinessProbe:
+            httpGet:
+              path: /
+              port: health
+          livenessProbe:
+            httpGet:
+              path: /
+              port: health
+          resources:
+            {{- toYaml $collector.resources | nindent 12 }}
+          volumeMounts:
+            - name: config
+              mountPath: /conf
+              readOnly: true
+      volumes:
+        - name: config
+          configMap:
+            name: {{ $name }}
+{{- end }}
