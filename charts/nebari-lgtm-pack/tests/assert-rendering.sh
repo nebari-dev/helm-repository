@@ -24,18 +24,18 @@ assert_not_contains() {
 # --- Each dependency comes from the repository that maintains it ---
 # Grafana Labs moved its open-source charts to grafana-community. The grafana and
 # tempo charts left in grafana/helm-charts are deprecated, and grafana/loki from
-# 7.1 is the Grafana Enterprise Logs chart. Loki is listed twice: the shared
-# Loki and the audit Loki (alias lokiAudit).
+# 7.1 is the Grafana Enterprise Logs chart. The audit Loki's chart (lokiAudit) is
+# a copy of the shared Loki's, kept in this chart.
 expected_repos="grafana=https://grafana-community.github.io/helm-charts
 kube-state-metrics=https://prometheus-community.github.io/helm-charts
 loki=https://grafana-community.github.io/helm-charts
-loki=https://grafana-community.github.io/helm-charts
+lokiAudit=file://audit-loki-chart
 mimir-distributed=https://grafana.github.io/helm-charts
 prometheus-node-exporter=https://prometheus-community.github.io/helm-charts
 promtail=https://grafana.github.io/helm-charts
 tempo=https://grafana-community.github.io/helm-charts"
 for file in Chart.yaml Chart.lock; do
-  repos="$(yq -N '.dependencies[] | .name + "=" + .repository' "$CHART/$file" | sort)"
+  repos="$(yq -N '.dependencies[] | .name + "=" + .repository' "$CHART/$file" | LC_ALL=C sort)"
   [ "$repos" = "$expected_repos" ] || fail "${file}: each dependency must come from the repository that maintains it, got: ${repos//$'\n'/, }"
 done
 # subchart_tgz <chart>: the one archive helm dependency update fetched for it.
@@ -305,31 +305,18 @@ diff <(tar xzOf "$(subchart_tgz kube-state-metrics)" kube-state-metrics/values.y
 [ "$(yq '.mimir.image.tag' < "$CHART/values.yaml")" = "$(tar xzOf "$(subchart_tgz mimir-distributed)" mimir-distributed/Chart.yaml | yq '.appVersion')" ] \
   || fail "mimir.image.tag must be the mimir-distributed subchart's appVersion"
 
-# The two Loki charts' helpers, as reviewed. Helm keeps one set of named
-# templates for all subcharts: with audit on, the shared Loki's chart (parsed
-# last) serves its `define`s to the audit Loki's templates too. A bump of either
-# Loki chart changes what both Lokis render, so it fails here until someone has
-# read the helper diff (`diff -r` of the two charts' templates/**/_*.tpl) and
-# checked the audit Loki's templates against the shared chart's helpers.
-# sha256sum, or macOS's shasum -a 256, which prints the same.
-sha256() { if command -v sha256sum >/dev/null; then sha256sum "$@"; else shasum -a 256 "$@"; fi; }
-loki_helpers_sum() {
-  tar tzf "$1" | grep -E '^loki/templates/(.*/)?_[^/]*\.tpl$' | LC_ALL=C sort \
-    | while read -r f; do echo "$f"; tar xzOf "$1" "$f"; done | sha256 | cut -d' ' -f1
-}
-# One version=sum pair per line, not an associative array: macOS ships bash 3.2.
-reviewed_loki_helpers='
-22.5.0=e86e34b4125dc981b07b8a076fd51d03cb402e82c0fa49121b71c14e6493f3b1
-22.6.0=e86e34b4125dc981b07b8a076fd51d03cb402e82c0fa49121b71c14e6493f3b1
-'
-for tgz in "$CHART"/charts/loki-*.tgz; do
-  version="$(basename "$tgz" .tgz)"; version="${version#loki-}"
-  reviewed="$(awk -F= -v v="$version" '$1 == v { print $2 }' <<<"$reviewed_loki_helpers")"
-  [ "$(loki_helpers_sum "$tgz")" = "$reviewed" ] \
-    || fail "Loki chart ${version}'s helpers are not the reviewed ones: named templates are shared across subcharts, so read the helper diff between the two vendored Loki charts, then update reviewed_loki_helpers"
-done
-[ "$(awk -F= 'NF { print $1 }' <<<"$reviewed_loki_helpers" | sort | xargs)" = "$(cd "$CHART/charts" && ls loki-*.tgz | sed 's/^loki-//; s/\.tgz$//' | sort | xargs)" ] \
-  || fail "reviewed_loki_helpers must list exactly the vendored Loki charts"
+# The audit Loki's chart is the shared Loki's under another name, and nothing
+# else. Helm keeps one set of named templates for all subcharts, so with audit
+# on one chart's `define`s serve both Lokis: they must be the same.
+copy_dir="$(mktemp -d)"
+tar xzf "$(subchart_tgz loki)" -C "$copy_dir"
+sed 's/^name: loki$/name: lokiAudit/' "$copy_dir/loki/Chart.yaml" > "$copy_dir/Chart.yaml"
+mv "$copy_dir/Chart.yaml" "$copy_dir/loki/Chart.yaml"
+copy_diff="$(diff -r "$copy_dir/loki" "$CHART/audit-loki-chart" 2>&1 | sed -n 1,5p || true)"
+rm -rf "$copy_dir"
+[ -z "$copy_diff" ] || fail "chart/audit-loki-chart must be the shared Loki's chart with another name: run scripts/update-audit-loki-chart.sh. First differences: ${copy_diff}"
+[ "$(yq '.dependencies[] | select(.name == "lokiAudit") | .version' "$CHART/Chart.yaml")" = "$(yq '.dependencies[] | select(.name == "loki") | .version' "$CHART/Chart.yaml")" ] \
+  || fail "both Loki dependencies in Chart.yaml must have the same version"
 
 # Grafana still needs ConfigMaps in every namespace, bound to the account it uses.
 configmap_binding() {
@@ -419,7 +406,7 @@ done
 # The shared Loki's own objects are byte for byte the same with audit on and
 # off, also for values where two Loki charts' helpers have differed. Helm keeps
 # one set of named templates for all subcharts, so the chart parsed last serves
-# its `define`s to both Lokis (see the comment at the alias in Chart.yaml).
+# its `define`s to both Lokis (see the comment at lokiAudit in Chart.yaml).
 shared_loki_cases=(
   "defaults|"
   "dev/values.yaml|--values $CHART/../dev/values.yaml"
@@ -435,7 +422,7 @@ for case in "${shared_loki_cases[@]}"; do
   off_loki="$(docs_from CASE_OFF '^nebari-lgtm-pack/charts/loki/')"
   [ -n "$off_loki" ] || fail "${label}: the comparison must find the shared Loki's objects"
   diff <(echo "$off_loki") <(docs_from CASE_ON '^nebari-lgtm-pack/charts/loki/') >/dev/null \
-    || fail "${label}: turning audit on must not change the shared Loki's objects (the shared Loki's chart must be parsed last: see Chart.yaml)"
+    || fail "${label}: turning audit on must not change the shared Loki's objects (see the comment at lokiAudit in Chart.yaml)"
 done
 
 # No two objects share kind, namespace and name (F6).
