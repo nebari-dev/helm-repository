@@ -1,5 +1,10 @@
 # skillsctl Helm chart values
 
+# Do not set this. It lets the chart notice that values are missing because
+# "helm upgrade --reuse-values" left out the ones added since the installed
+# version. Increase it here and in deployment.yaml when adding values.
+valuesRevision: 2
+
 image:
   repository: ghcr.io/nebari-dev/skillsctl-backend
   tag: ""  # defaults to .Chart.AppVersion
@@ -8,11 +13,9 @@ image:
 imagePullSecrets: []
 
 replicaCount: 1
-# HA: For multiple replicas, set persistence.accessMode to ReadWriteMany and
-# use an RWX-capable storage class (NFS, EFS, CephFS). SQLite handles concurrent
-# writes via WAL mode with busy_timeout=5000ms, but multiple pods require a storage
-# backend that supports RWX access. Most cloud providers default to ReadWriteOnce
-# which only allows one node to mount the volume.
+# More than one replica needs externalDatabase. SQLite in WAL mode cannot be
+# shared between pods, including on ReadWriteMany storage, so the chart rejects
+# higher values without it.
 
 serviceAccount:
   create: true
@@ -27,12 +30,20 @@ service:
 persistence:
   enabled: true
   storageClassName: ""  # uses cluster default if empty
-  # ReadWriteOnce forces the Deployment to strategy: Recreate, since an RWO
-  # volume cannot attach to the new pod while the old one still holds it.
-  # Upgrades therefore have a brief gap. Set to ReadWriteMany for HA.
+  # Use storage local to one node (block or local volumes), not NFS or EFS:
+  # SQLite WAL does not work on network filesystems. Upgrades replace the pod
+  # without surging, so expect a brief gap. ReadWriteOncePod, where the storage
+  # driver supports it, also guarantees that two pods never share the database.
   accessMode: ReadWriteOnce
   size: 1Gi
   mountPath: /data
+
+# Use PostgreSQL instead of SQLite. The persistence values are then not used.
+externalDatabase:
+  existingSecret: ""  # existing Secret holding the connection string; enables PostgreSQL
+  urlKey: url  # key in that Secret, with a value like postgres://user:password@host:5432/dbname?sslmode=verify-full
+  schema: ""  # defaults to the connection's current schema, usually public
+  tablePrefix: ""  # such as skillsctl_, to share a schema with other applications
 
 # OIDC configuration - set these to enable authentication.
 # issuerURL and clientID are not secrets (returned by public /auth/config endpoint).
@@ -49,6 +60,30 @@ server:
   port: 8080
   dbPath: /data/skillsctl.db  # must be under persistence.mountPath
   devMode: false  # set to true to run without OIDC (disables authentication)
+
+# Extra CA certificates to trust, for an OIDC provider or database whose
+# certificate is signed by a private CA. Name an existing ConfigMap or Secret, not both. The
+# public CAs in the image stay trusted.
+caBundle:
+  configMapName: ""
+  secretName: ""
+  key: ca.crt  # the key holding the PEM certificates
+
+# Helm merges these with your values, so an empty map keeps the defaults. Set a
+# key to null to remove it, as OpenShift needs for runAsUser and fsGroup.
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 65534
+  fsGroup: 65534
+
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop:
+      - ALL
+  seccompProfile:
+    type: RuntimeDefault
 
 resources: {}
   # requests:

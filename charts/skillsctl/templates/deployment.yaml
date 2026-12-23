@@ -1,3 +1,18 @@
+{{- if lt (int .Values.valuesRevision) 2 }}
+{{- /* Rendering without the newer values could drop the security contexts. */}}
+{{- fail "values from this chart version are missing, probably because of --reuse-values: use --reset-then-reuse-values (Helm 3.14 or later), or drop --reuse-values and pass your values with -f" }}
+{{- end }}
+{{- $externalDB := .Values.externalDatabase.existingSecret }}
+{{- if and (gt (int .Values.replicaCount) 1) (not $externalDB) }}
+{{- fail "replicaCount must be 1 without an external database: SQLite cannot be shared between pods, including on ReadWriteMany storage" }}
+{{- end }}
+{{- if and (or .Values.externalDatabase.schema .Values.externalDatabase.tablePrefix) (not $externalDB) }}
+{{- fail "externalDatabase.schema and externalDatabase.tablePrefix need externalDatabase.existingSecret" }}
+{{- end }}
+{{- $caVolume := or .Values.caBundle.configMapName .Values.caBundle.secretName }}
+{{- if and .Values.caBundle.configMapName .Values.caBundle.secretName }}
+{{- fail "set only one of caBundle.configMapName and caBundle.secretName" }}
+{{- end }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -6,21 +21,20 @@ metadata:
     {{- include "skillsctl.labels" . | nindent 4 }}
 spec:
   replicas: {{ .Values.replicaCount }}
-  {{- if and .Values.persistence.enabled (ne .Values.persistence.accessMode "ReadWriteMany") }}
-  # Any access mode short of ReadWriteMany binds the volume to one node, so the
-  # default surge deadlocks the rollout: it holds the old pod until the new one
-  # is Ready, and the new pod cannot attach the claim until the old one releases
-  # it. maxSurge 0 terminates the old pod first, which also avoids running two
-  # image generations at once, where an older pod could seed skills under the
-  # newer release's version.
+  {{- if and .Values.persistence.enabled (not $externalDB) }}
+  # Never surge: two pods must not have the database open at once. On a
+  # ReadWriteOnce volume a surge deadlocks the rollout, and on ReadWriteMany it
+  # lets two pods share a SQLite WAL database, which risks corruption. It would
+  # also let an older pod seed skills under the newer release's version.
+  #
+  # This removes the deliberate overlap but does not guarantee exclusivity: the
+  # new pod can start while the old one is still terminating. Only the
+  # ReadWriteOncePod access mode enforces that.
   #
   # This is expressed as RollingUpdate rather than Recreate on purpose. The API
   # server defaults spec.strategy.rollingUpdate and no field manager owns it, so
   # server-side apply cannot drop it, and Recreate alongside it is rejected with
   # "may not be specified when strategy type is 'Recreate'".
-  #
-  # Inverted condition, so an unset or unexpected accessMode still gets the safe
-  # strategy.
   strategy:
     type: RollingUpdate
     rollingUpdate:
@@ -48,22 +62,18 @@ spec:
         {{- toYaml . | nindent 8 }}
       {{- end }}
       serviceAccountName: {{ include "skillsctl.serviceAccountName" . }}
+      {{- with .Values.podSecurityContext }}
       securityContext:
-        runAsNonRoot: true
-        runAsUser: 65534
-        fsGroup: 65534
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
       containers:
         - name: {{ .Chart.Name }}
           image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
           imagePullPolicy: {{ .Values.image.pullPolicy }}
+          {{- with .Values.securityContext }}
           securityContext:
-            allowPrivilegeEscalation: false
-            readOnlyRootFilesystem: true
-            capabilities:
-              drop:
-                - ALL
-            seccompProfile:
-              type: RuntimeDefault
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
           ports:
             - name: http
               containerPort: {{ .Values.server.port }}
@@ -71,8 +81,21 @@ spec:
           envFrom:
             - configMapRef:
                 name: {{ include "skillsctl.fullname" . }}
-          {{- if .Values.nebariapp.enabled }}
+          {{- if or .Values.nebariapp.enabled $caVolume $externalDB }}
           env:
+          {{- end }}
+          {{- if $caVolume }}
+            - name: SSL_CERT_FILE
+              value: /etc/skillsctl/ca/ca.crt
+          {{- end }}
+          {{- if $externalDB }}
+            - name: SKILLSCTL_DB_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $externalDB | quote }}
+                  key: {{ .Values.externalDatabase.urlKey | quote }}
+          {{- end }}
+          {{- if .Values.nebariapp.enabled }}
             - name: OIDC_ISSUER_URL
               valueFrom:
                 secretKeyRef:
@@ -106,10 +129,22 @@ spec:
           resources:
             {{- toYaml . | nindent 12 }}
           {{- end }}
+          {{- if or $caVolume (not $externalDB) }}
           volumeMounts:
+          {{- end }}
+            {{- if not $externalDB }}
             - name: data
               mountPath: {{ .Values.persistence.mountPath }}
+            {{- end }}
+            {{- if $caVolume }}
+            - name: ca
+              mountPath: /etc/skillsctl/ca
+              readOnly: true
+            {{- end }}
+      {{- if or $caVolume (not $externalDB) }}
       volumes:
+      {{- end }}
+        {{- if not $externalDB }}
         - name: data
           {{- if .Values.persistence.enabled }}
           persistentVolumeClaim:
@@ -117,6 +152,24 @@ spec:
           {{- else }}
           emptyDir: {}
           {{- end }}
+        {{- end }}
+        {{- with .Values.caBundle }}
+        {{- if .configMapName }}
+        - name: ca
+          configMap:
+            name: {{ .configMapName | quote }}
+            items:
+              - key: {{ .key | quote }}
+                path: ca.crt
+        {{- else if .secretName }}
+        - name: ca
+          secret:
+            secretName: {{ .secretName | quote }}
+            items:
+              - key: {{ .key | quote }}
+                path: ca.crt
+        {{- end }}
+        {{- end }}
       {{- with .Values.nodeSelector }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}

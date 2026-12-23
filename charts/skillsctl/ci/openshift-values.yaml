@@ -1,0 +1,13 @@
+# CI test values for OpenShift, where the restricted-v2 SCC assigns the UID
+image:
+  tag: latest
+
+persistence:
+  enabled: false
+
+server:
+  devMode: true
+
+podSecurityContext:
+  runAsUser: null
+  fsGroup: null

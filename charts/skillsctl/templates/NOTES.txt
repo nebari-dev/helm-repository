@@ -15,7 +15,13 @@ skillsctl has been deployed!
 
 3. Configure the CLI:
    skillsctl config set api_url <your-service-url>
-{{- if not .Values.oidc.issuerURL }}
+{{- if .Values.nebariapp.enabled }}
+{{- else if .Values.oidc.issuerURL }}
+{{- else if .Values.server.devMode }}
 
-NOTE: OIDC is not configured. Set oidc.issuerURL and oidc.clientID to enable authentication.
+WARNING: server.devMode is true and OIDC is not configured, so authentication is disabled.
+{{- else }}
+
+WARNING: The server will not start: no authentication is configured.
+Set oidc.issuerURL and oidc.clientID, or server.devMode=true for evaluation only.
 {{- end }}

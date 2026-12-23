@@ -6,7 +6,16 @@ metadata:
     {{- include "skillsctl.labels" . | nindent 4 }}
 data:
   PORT: {{ .Values.server.port | quote }}
+  {{- if .Values.externalDatabase.existingSecret }}
+  {{- with .Values.externalDatabase.schema }}
+  SKILLSCTL_DB_SCHEMA: {{ . | quote }}
+  {{- end }}
+  {{- with .Values.externalDatabase.tablePrefix }}
+  SKILLSCTL_DB_TABLE_PREFIX: {{ . | quote }}
+  {{- end }}
+  {{- else }}
   DB_PATH: {{ .Values.server.dbPath | quote }}
+  {{- end }}
   APP_VERSION: {{ .Chart.AppVersion | quote }}
   {{- if .Values.server.devMode }}
   DEV_MODE: "true"

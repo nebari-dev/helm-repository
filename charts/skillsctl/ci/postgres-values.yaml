@@ -1,0 +1,13 @@
+# CI test values for an external PostgreSQL database
+image:
+  tag: latest
+
+replicaCount: 2
+
+server:
+  devMode: true
+
+externalDatabase:
+  existingSecret: skillsctl-db
+  schema: shared
+  tablePrefix: skillsctl_
