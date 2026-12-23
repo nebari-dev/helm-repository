@@ -30,6 +30,8 @@ docs/
 .github/
 .gitlab-ci.yml
 .travis.yml
+# Packaged as the dependency lokiAudit, not as a folder of this chart
+/audit-loki-chart/
 # Testing
 tests/
 *_test.yaml
