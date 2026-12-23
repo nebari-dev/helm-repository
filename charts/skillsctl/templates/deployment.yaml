@@ -62,6 +62,7 @@ spec:
         {{- toYaml . | nindent 8 }}
       {{- end }}
       serviceAccountName: {{ include "skillsctl.serviceAccountName" . }}
+      automountServiceAccountToken: {{ .Values.serviceAccount.automount | default false }}
       {{- with .Values.podSecurityContext }}
       securityContext:
         {{- toYaml . | nindent 8 }}
@@ -114,15 +115,15 @@ spec:
                   optional: true
           {{- end }}
           livenessProbe:
-            httpGet:
-              path: /healthz
-              port: http
+            exec:
+              command: ["/skillsctl-server", "healthcheck"]
+            timeoutSeconds: 10
             initialDelaySeconds: 5
             periodSeconds: 10
           readinessProbe:
-            httpGet:
-              path: /healthz
-              port: http
+            exec:
+              command: ["/skillsctl-server", "healthcheck"]
+            timeoutSeconds: 10
             initialDelaySeconds: 3
             periodSeconds: 5
           {{- with .Values.resources }}
