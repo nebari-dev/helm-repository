@@ -185,6 +185,16 @@ webapi:
 
   healthInterval: 30
 
+  # NebariApp health checks may not probe namespaces that end in "-system":
+  # the card shows Unknown and the webapi logs why. List the ones to allow,
+  # such as a software pack's own namespace:
+  #   healthCheckAllowedSystemNamespaces: [nebari-llm-serving-system]
+  # Everyone who can create a NebariApp in a listed namespace can have the
+  # health prober send GET requests to Services there. Namespaces protected by
+  # name (kube-system, envoy-gateway-system, metallb-system) can't be allowed:
+  # the chart refuses to render. Protected ports stay blocked.
+  healthCheckAllowedSystemNamespaces: []
+
   # Isolated health probe runner. The webapi delegates NebariApp-driven HTTP
   # probes to this pod so probe egress can be constrained separately from the
   # webapi's required Redis, Keycloak, and Kubernetes API traffic.
