@@ -105,6 +105,10 @@ spec:
             # Health
             - name: HEALTH_INTERVAL
               value: {{ .Values.webapi.healthInterval | quote }}
+            {{- with include "nebari-landing.healthCheckAllowedSystemNamespaces" . }}
+            - name: HEALTH_CHECK_ALLOWED_SYSTEM_NAMESPACES
+              value: {{ . | quote }}
+            {{- end }}
             {{- if .Values.webapi.healthProber.enabled }}
             - name: HEALTH_PROBE_RUNNER_URL
               value: {{ printf "http://%s-health-prober.%s.svc.cluster.local:%v" (include "nebari-landing.fullname" .) .Release.Namespace .Values.webapi.healthProber.service.port | quote }}

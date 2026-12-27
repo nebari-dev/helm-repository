@@ -136,3 +136,24 @@ so an overlay can remove one. Renders an empty string when there are none.
 {{- toJson $services -}}
 {{- end -}}
 {{- end }}
+
+{{/*
+webapi.healthCheckAllowedSystemNamespaces as the comma-separated list the
+webapi and the health prober both read. Refuses what they would refuse at
+startup (see NewHealthCheckTargetPolicy in internal/cache).
+*/}}
+{{- define "nebari-landing.healthCheckAllowedSystemNamespaces" -}}
+{{- $namespaces := .Values.webapi.healthCheckAllowedSystemNamespaces | default list -}}
+{{- if not (kindIs "slice" $namespaces) -}}
+{{- fail "webapi.healthCheckAllowedSystemNamespaces must be a list of namespaces" -}}
+{{- end -}}
+{{- range $namespaces -}}
+{{- if has . (list "kube-system" "envoy-gateway-system" "metallb-system") -}}
+{{- fail (printf "webapi.healthCheckAllowedSystemNamespaces must not include %q: it is always protected" .) -}}
+{{- end -}}
+{{- if not (regexMatch "^[a-z0-9]([-a-z0-9]*)-system$" (toString .)) -}}
+{{- fail (printf "webapi.healthCheckAllowedSystemNamespaces: %q is not a namespace ending in \"-system\"; other namespaces need no entry" (toString .)) -}}
+{{- end -}}
+{{- end -}}
+{{- join "," $namespaces -}}
+{{- end -}}

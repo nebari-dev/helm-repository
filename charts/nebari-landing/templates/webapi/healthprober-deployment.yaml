@@ -40,6 +40,10 @@ spec:
           env:
             - name: PORT
               value: {{ .Values.webapi.healthProber.port | quote }}
+            {{- with include "nebari-landing.healthCheckAllowedSystemNamespaces" . }}
+            - name: HEALTH_CHECK_ALLOWED_SYSTEM_NAMESPACES
+              value: {{ . | quote }}
+            {{- end }}
           livenessProbe:
             httpGet:
               path: /healthz
