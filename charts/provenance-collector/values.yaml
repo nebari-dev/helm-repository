@@ -290,6 +290,8 @@ nebariapp:
     enabled: false
     displayName: "Provenance Collector"
     description: "Container image provenance and compliance reports"
+    # Tile icon: an http(s) URL or a data: URI. Empty uses the built-in icon
+    # (files/icon.svg).
     icon: ""
     category: "Platform"
     priority: 10
