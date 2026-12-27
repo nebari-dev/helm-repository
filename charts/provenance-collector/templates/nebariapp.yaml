@@ -55,9 +55,9 @@ spec:
     enabled: {{ .enabled | default false }}
     displayName: {{ .displayName | default "Provenance Collector" | quote }}
     description: {{ .description | default "Container image provenance and compliance reports" | quote }}
-    {{- with .icon }}
-    icon: {{ . | quote }}
-    {{- end }}
+    {{- /* An empty icon uses files/icon.svg, embedded as a data URI so the tile
+       needs no extra hosting. */}}
+    icon: {{ .icon | default (printf "data:image/svg+xml;base64,%s" ($.Files.Get "files/icon.svg" | b64enc)) | quote }}
     category: {{ .category | default "Platform" | quote }}
     priority: {{ .priority | default 10 }}
     {{- with .healthCheck }}
