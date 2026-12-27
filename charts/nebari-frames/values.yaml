@@ -111,6 +111,16 @@ nebariapp:
     displayName: Frames
     description: Reusable context Frames for AI assistants, with a remote MCP endpoint.
     category: Platform
+    # Health status on the tile. The CRD defaults this to off, which leaves the
+    # tile at "Unknown". The landing page probes the Service in-cluster on
+    # service.port. /healthz is enough: until /readyz passes, the pod is not in
+    # the Service's endpoints, so the probe fails and the tile shows unhealthy.
+    healthCheck:
+      enabled: true
+      path: /healthz
+    # Tile icon: an http(s) URL or a data: URI. Empty uses the built-in Frames
+    # icon (files/icon.svg).
+    icon: ""
   auth:
     enabled: true
     scopes:
