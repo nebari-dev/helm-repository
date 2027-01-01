@@ -99,6 +99,19 @@ data:
                 try_files $uri =404;
             }
 
+            # Never store the entry page. A cached copy, including one loaded with the
+            # Back button, can skip an auth proxy whose session has expired, and the
+            # app then fails to load. "/" and SPA routes reach /index.html by internal
+            # redirect, so this covers them too.
+            location = /index.html {
+                add_header Cache-Control "no-store" always;
+            }
+
+            # Revalidate the runtime config on every load.
+            location = /config.json {
+                add_header Cache-Control "no-cache" always;
+            }
+
             # Health check
             location /healthz {
                 access_log off;

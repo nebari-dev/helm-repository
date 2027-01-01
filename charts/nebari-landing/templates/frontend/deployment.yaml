@@ -14,6 +14,10 @@ spec:
       {{- include "nebari-landing.frontend.selectorLabels" . | nindent 6 }}
   template:
     metadata:
+      annotations:
+        # The config is mounted with subPath, so running pods never see changes.
+        # Roll them whenever it changes.
+        checksum/frontend-config: {{ include (print $.Template.BasePath "/frontend/configmap.yaml") . | sha256sum }}
       labels:
         {{- include "nebari-landing.labels" . | nindent 8 }}
         {{- include "nebari-landing.frontend.selectorLabels" . | nindent 8 }}
