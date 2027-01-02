@@ -84,10 +84,15 @@ sso:
   adminGroups: []
   #  - analytics-admins
   # Umami role of everyone else the gateway lets in:
-  #   view-only - sees the websites of the Umami teams they are added to
+  #   view-only - sees the websites of the shared team below
   #   user      - also creates websites of their own
   #   none      - no access
   defaultRole: view-only
+  # Name of an Umami team that owns umami.websites, so that everyone who signs
+  # in sees them. People join it on sign-in: admins as managers, everyone else
+  # view-only. The bootstrap Job creates it and moves the websites into it,
+  # except any that somebody has moved elsewhere. Empty = no shared team.
+  team: Nebari
   # Token issuer. Empty = issuer-url in the OIDC client Secret that
   # nebari-operator creates.
   issuer: ""

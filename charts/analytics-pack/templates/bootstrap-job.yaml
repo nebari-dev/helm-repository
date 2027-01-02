@@ -6,7 +6,9 @@ Idempotent: every step checks before it changes anything.
   1. Rotates the default admin password (admin/umami) into the chart Secret
      (key admin-password) on first run; later runs log in with that value.
   2. Creates an account API key (key api-key) for scripted access and MCP.
-  3. Creates every website from umami.websites with its pre-computed id.
+  3. With sso.enabled, creates the shared team sso.team (key team-id).
+  4. Creates every website from umami.websites with its pre-computed id, in
+     the shared team if there is one.
 */}}
 {{- if and (eq .Values.engine "umami") .Values.bootstrap.enabled }}
 {{- $fullname := include "analytics-pack.fullname" . -}}
@@ -107,6 +109,8 @@ spec:
               value: {{ .Values.bootstrap.rotateAdminPassword | ternary "1" "0" | quote }}
             - name: CREATE_API_KEY
               value: {{ .Values.bootstrap.createApiKey | ternary "1" "0" | quote }}
+            - name: TEAM_NAME
+              value: {{ .Values.sso.enabled | ternary .Values.sso.team "" | quote }}
             - name: WEBSITES_JSON
               value: {{ include "analytics-pack.websites" . | quote }}
           command:
@@ -159,14 +163,38 @@ spec:
                 echo "Created API key into $SECRET_NAME/api-key"
               fi
 
-              # 3. Websites
+              # 3. Shared team
+              team=''
+              if [ -n "$TEAM_NAME" ]; then
+                team=$(secret_get team-id)
+                if [ -n "$team" ] && [ "$(api "/teams/$team" | jq -r '.id? // empty')" != "$team" ]; then
+                  echo "Stored team-id $team is gone"; team=''
+                fi
+                if [ -z "$team" ]; then
+                  team=$(api '/teams?pageSize=200' | jq -r --arg n "$TEAM_NAME" '[.data[]? | select(.name == $n) | .id][0] // empty')
+                  [ -n "$team" ] || team=$(api /teams -X POST -d "$(jq -cn --arg n "$TEAM_NAME" '{name:$n}')" | jq -r '.[0].id? // empty')
+                  [ -n "$team" ] || { echo "Failed to create team $TEAM_NAME"; exit 1; }
+                  secret_set team-id "$team"
+                fi
+                echo "Shared team $TEAM_NAME: $team"
+              fi
+              me=$(api /auth/verify -X POST -d '{}' | jq -r '.id // empty')
+
+              # 4. Websites
               printf '%s' "$WEBSITES_JSON" | jq -c '.[]' | while read -r w; do
                 id=$(printf '%s' "$w" | jq -r .id); name=$(printf '%s' "$w" | jq -r .name); domain=$(printf '%s' "$w" | jq -r .domain)
-                existing=$(api "/websites/$id" | jq -r '.id // empty')
+                found=$(api "/websites/$id")
+                existing=$(printf '%s' "$found" | jq -r '.id // empty')
                 if [ "$existing" = "$id" ]; then
                   echo "Website $name ($domain) exists: $id"
+                  # Still where this Job first put it: move it to the team.
+                  if [ -n "$team" ] && [ -n "$me" ] && [ "$(printf '%s' "$found" | jq -r '.userId // empty')" = "$me" ]; then
+                    moved=$(api "/websites/$id/transfer" -X POST -d "$(jq -cn --arg t "$team" '{teamId:$t}')" | jq -r '.teamId // empty')
+                    [ "$moved" = "$team" ] || { echo "Failed to move website $name to the shared team"; exit 1; }
+                    echo "Moved website $name to the shared team"
+                  fi
                 else
-                  created=$(api /websites -X POST -d "$(jq -cn --arg id "$id" --arg name "$name" --arg domain "$domain" '{id:$id,name:$name,domain:$domain}')" | jq -r '.id // empty')
+                  created=$(api /websites -X POST -d "$(jq -cn --arg id "$id" --arg name "$name" --arg domain "$domain" --arg t "$team" '{id:$id,name:$name,domain:$domain} + (if $t == "" then {} else {teamId:$t} end)')" | jq -r '.id // empty')
                   [ "$created" = "$id" ] || { echo "Failed to create website $name"; exit 1; }
                   echo "Created website $name ($domain): $id"
                 fi
