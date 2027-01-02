@@ -1,0 +1,141 @@
+{{- if eq .Values.engine "umami" }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "analytics-pack.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "analytics-pack.labels" . | nindent 4 }}
+    app.kubernetes.io/component: umami
+spec:
+  replicas: {{ .Values.umami.replicaCount }}
+  {{- with .Values.umami.strategy }}
+  strategy:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  selector:
+    matchLabels:
+      {{- include "analytics-pack.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: umami
+  template:
+    metadata:
+      labels:
+        {{- include "analytics-pack.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: umami
+      {{- with .Values.umami.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+    spec:
+      {{- with .Values.umami.podSecurityContext }}
+      securityContext:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.umami.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.umami.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.umami.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- if and (eq .Values.postgres.mode "builtin") .Values.umami.waitForDatabase }}
+      # Umami's start script runs Prisma migrations immediately and exits if
+      # the database is not reachable yet, so wait for the builtin Postgres.
+      initContainers:
+        - name: wait-for-postgres
+          image: "{{ .Values.postgres.image.repository }}:{{ .Values.postgres.image.tag }}"
+          imagePullPolicy: {{ .Values.postgres.image.pullPolicy }}
+          {{- with .Values.umami.securityContext }}
+          securityContext:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          command:
+            - sh
+            - -c
+            - |
+              until pg_isready -h {{ include "analytics-pack.postgresHost" . }} -U {{ .Values.postgres.username }} -q; do
+                echo "waiting for postgres"; sleep 2
+              done
+      {{- end }}
+      containers:
+        - name: umami
+          image: "{{ .Values.umami.image.repository }}:{{ .Values.umami.image.tag | default .Chart.AppVersion }}"
+          imagePullPolicy: {{ .Values.umami.image.pullPolicy }}
+          {{- with .Values.umami.securityContext }}
+          securityContext:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          ports:
+            - name: http
+              containerPort: 3000
+              protocol: TCP
+          env:
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "analytics-pack.databaseUrlSecretName" . }}
+                  key: database-url
+            - name: APP_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "analytics-pack.appSecretName" . }}
+                  key: app-secret
+            - name: DISABLE_TELEMETRY
+              value: "1"
+            - name: DISABLE_UPDATES
+              value: "1"
+            {{- with .Values.umami.trackerScriptName }}
+            - name: TRACKER_SCRIPT_NAME
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .Values.umami.collectApiEndpoint }}
+            - name: COLLECT_API_ENDPOINT
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .Values.umami.clientIpHeader }}
+            - name: CLIENT_IP_HEADER
+              value: {{ . | quote }}
+            {{- end }}
+            {{- if .Values.umami.privateMode }}
+            - name: PRIVATE_MODE
+              value: "1"
+            {{- end }}
+            {{- if .Values.umami.mcpEnabled }}
+            - name: MCP_ENABLED
+              value: "1"
+            {{- end }}
+            {{- if .Values.umami.disableBotCheck }}
+            - name: DISABLE_BOT_CHECK
+              value: "1"
+            {{- end }}
+            {{- with .Values.umami.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          startupProbe:
+            httpGet:
+              path: /api/heartbeat
+              port: http
+            periodSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            httpGet:
+              path: /api/heartbeat
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 3
+          livenessProbe:
+            httpGet:
+              path: /api/heartbeat
+              port: http
+            periodSeconds: 30
+            timeoutSeconds: 5
+          {{- with .Values.umami.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+{{- end }}

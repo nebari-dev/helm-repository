@@ -1,0 +1,45 @@
+analytics-pack {{ .Chart.Version }} (engine: {{ .Values.engine }}, Umami {{ .Values.umami.image.tag | default .Chart.AppVersion }})
+
+{{- if .Values.nebariapp.enabled }}
+
+NebariApp "{{ include "analytics-pack.fullname" . }}" is ENABLED. The nebari-operator will configure:
+  - HTTPRoute + TLS for https://{{ tpl .Values.nebariapp.hostname . }}
+  - Public routes (no login) for the tracker script and collect endpoints:
+    {{ include "analytics-pack.publicRoutes" . }}
+  {{- if .Values.nebariapp.auth.enabled }}
+  - Keycloak auth at the gateway for everything else
+  {{- end }}
+
+Check status:
+  kubectl get nebariapp {{ include "analytics-pack.fullname" . }} -n {{ .Release.Namespace }}
+
+Open https://{{ tpl .Values.nebariapp.hostname . }} and sign in to Umami as admin.
+
+Tracker snippet for other apps:
+  <script defer src="https://{{ tpl .Values.nebariapp.hostname . }}{{ include "analytics-pack.trackerPath" . }}" data-website-id="<id>"></script>
+
+{{- else }}
+
+Standalone mode (no Nebari). Access via port-forward:
+  kubectl port-forward -n {{ .Release.Namespace }} svc/{{ include "analytics-pack.fullname" . }} 3000:3000
+Then open http://localhost:3000 and sign in as admin (password: see below).
+
+{{- end }}
+
+{{- if .Values.bootstrap.enabled }}
+
+Bootstrap Job ({{ include "analytics-pack.fullname" . }}-bootstrap) after each sync:
+  {{- if .Values.bootstrap.rotateAdminPassword }}
+  - admin password: kubectl -n {{ .Release.Namespace }} get secret {{ include "analytics-pack.secretName" . }} -o jsonpath='{.data.admin-password}' | base64 -d
+  {{- else }}
+  - admin password: umami (rotation disabled — change it!)
+  {{- end }}
+  {{- if .Values.bootstrap.createApiKey }}
+  - API key:        kubectl -n {{ .Release.Namespace }} get secret {{ include "analytics-pack.secretName" . }} -o jsonpath='{.data.api-key}' | base64 -d
+  {{- end }}
+  {{- if .Values.umami.websites }}
+  - website ids:    kubectl -n {{ .Release.Namespace }} get configmap {{ include "analytics-pack.fullname" . }}-websites -o yaml
+  {{- end }}
+{{- end }}
+
+Secrets: {{ if include "analytics-pack.generateSecrets" . }}generated once in Secret "{{ include "analytics-pack.secretName" . }}" by the secret-init Job.{{ else }}supplied via umami.existingSecret / postgres.external.existingSecret.{{ end }}

@@ -1,0 +1,30 @@
+{{- /*
+Website registry for consumers. Rendered by Helm (not the bootstrap Job) so
+the ids are known at sync time: each website's id is either the explicit
+`id` or a deterministic UUID derived from its domain. Other packs in the
+same namespace can read `<slug>.id` to configure their tracker, and the
+bootstrap Job creates the websites in Umami from `websites.json`.
+*/}}
+{{- if .Values.umami.websites }}
+{{- $websites := include "analytics-pack.websites" . | fromJsonArray -}}
+{{- $base := include "analytics-pack.publicUrl" . -}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "analytics-pack.fullname" . }}-websites
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "analytics-pack.labels" . | nindent 4 }}
+    app.kubernetes.io/component: websites
+data:
+  {{- if $base }}
+  tracker-url: {{ printf "%s%s" $base (include "analytics-pack.trackerPath" .) | quote }}
+  collect-url: {{ printf "%s%s" $base (include "analytics-pack.collectPath" .) | quote }}
+  {{- end }}
+  {{- range $w := $websites }}
+  {{- $slug := include "analytics-pack.websiteSlug" $w.name }}
+  {{ $slug }}.id: {{ $w.id | quote }}
+  {{ $slug }}.domain: {{ $w.domain | quote }}
+  {{- end }}
+  websites.json: {{ $websites | toJson | quote }}
+{{- end }}

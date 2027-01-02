@@ -1,0 +1,175 @@
+{{- /*
+Bootstrap Job: configures a fresh Umami through its API after every sync.
+
+Runs as a Helm post-install/post-upgrade hook AND an ArgoCD PostSync hook.
+Idempotent: every step checks before it changes anything.
+  1. Rotates the default admin password (admin/umami) into the chart Secret
+     (key admin-password) on first run; later runs log in with that value.
+  2. Creates an account API key (key api-key) for scripted access and MCP.
+  3. Creates every website from umami.websites with its pre-computed id.
+*/}}
+{{- if and (eq .Values.engine "umami") .Values.bootstrap.enabled }}
+{{- $fullname := include "analytics-pack.fullname" . -}}
+{{- $secret := include "analytics-pack.secretName" . -}}
+{{- $hooks := dict
+  "helm.sh/hook" "post-install,post-upgrade"
+  "helm.sh/hook-delete-policy" "before-hook-creation,hook-succeeded"
+  "argocd.argoproj.io/hook" "PostSync"
+  "argocd.argoproj.io/hook-delete-policy" "HookSucceeded" -}}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $fullname }}-bootstrap
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "analytics-pack.labels" . | nindent 4 }}
+  annotations:
+    {{- toYaml $hooks | nindent 4 }}
+    helm.sh/hook-weight: "-5"
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $fullname }}-bootstrap
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "analytics-pack.labels" . | nindent 4 }}
+  annotations:
+    {{- toYaml $hooks | nindent 4 }}
+    helm.sh/hook-weight: "-5"
+rules:
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["get", "create", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $fullname }}-bootstrap
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "analytics-pack.labels" . | nindent 4 }}
+  annotations:
+    {{- toYaml $hooks | nindent 4 }}
+    helm.sh/hook-weight: "-4"
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $fullname }}-bootstrap
+subjects:
+  - kind: ServiceAccount
+    name: {{ $fullname }}-bootstrap
+    namespace: {{ .Release.Namespace }}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ $fullname }}-bootstrap
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "analytics-pack.labels" . | nindent 4 }}
+  annotations:
+    {{- toYaml $hooks | nindent 4 }}
+    helm.sh/hook-weight: "0"
+spec:
+  backoffLimit: 4
+  ttlSecondsAfterFinished: 600
+  template:
+    metadata:
+      labels:
+        {{- include "analytics-pack.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: bootstrap
+    spec:
+      serviceAccountName: {{ $fullname }}-bootstrap
+      restartPolicy: OnFailure
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: bootstrap
+          image: "{{ .Values.bootstrap.image.repository }}:{{ .Values.bootstrap.image.tag }}"
+          imagePullPolicy: {{ .Values.bootstrap.image.pullPolicy }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          env:
+            - name: HOME
+              value: /tmp
+            - name: UMAMI_URL
+              value: "http://{{ $fullname }}:3000"
+            - name: SECRET_NAME
+              value: {{ $secret | quote }}
+            - name: ROTATE_ADMIN_PASSWORD
+              value: {{ .Values.bootstrap.rotateAdminPassword | ternary "1" "0" | quote }}
+            - name: CREATE_API_KEY
+              value: {{ .Values.bootstrap.createApiKey | ternary "1" "0" | quote }}
+            - name: WEBSITES_JSON
+              value: {{ include "analytics-pack.websites" . | quote }}
+          command:
+            - sh
+            - -ceu
+            - |
+              hex() { head -c "$1" /dev/urandom | od -An -tx1 | tr -d ' \n'; }
+              api() { p=$1; shift; curl -sS --max-time 30 "$UMAMI_URL/api$p" -H "Authorization: Bearer ${TOKEN:-}" -H 'content-type: application/json' "$@"; }
+              secret_get() { kubectl get secret "$SECRET_NAME" -o go-template="{{ "{{" }}if index .data \"$1\"{{ "}}" }}{{ "{{" }}index .data \"$1\" | base64decode{{ "}}" }}{{ "{{" }}end{{ "}}" }}" 2>/dev/null || true; }
+              secret_set() { kubectl get secret "$SECRET_NAME" >/dev/null 2>&1 || kubectl create secret generic "$SECRET_NAME" --from-literal=created-by=analytics-pack >/dev/null; kubectl patch secret "$SECRET_NAME" --type merge -p "{\"stringData\":{\"$1\":\"$2\"}}" >/dev/null; }
+              login() { curl -sS --max-time 30 -X POST "$UMAMI_URL/api/auth/login" -H 'content-type: application/json' -d "{\"username\":\"admin\",\"password\":$(printf '%s' "$1" | jq -R .)}" | jq -r '.token // empty'; }
+
+              echo "Waiting for Umami at $UMAMI_URL"
+              for i in $(seq 1 60); do
+                curl -sf --max-time 5 "$UMAMI_URL/api/heartbeat" >/dev/null && break
+                [ "$i" = 60 ] && { echo "Umami not ready"; exit 1; }
+                sleep 5
+              done
+
+              # 1. Admin login (stored password, else the default; rotate the default)
+              TOKEN=''
+              stored=$(secret_get admin-password)
+              if [ -n "$stored" ]; then
+                TOKEN=$(login "$stored")
+                [ -n "$TOKEN" ] || { echo "Stored admin-password rejected by Umami; fix or delete the key to re-bootstrap"; exit 1; }
+                echo "Logged in with stored admin password"
+              else
+                TOKEN=$(login umami)
+                if [ -z "$TOKEN" ]; then
+                  echo "No admin-password in $SECRET_NAME and the default password is rejected; set admin-password manually"
+                  exit 1
+                fi
+                if [ "$ROTATE_ADMIN_PASSWORD" = 1 ]; then
+                  newpw=$(hex 24)
+                  api /me/password -X POST -d "{\"currentPassword\":\"umami\",\"newPassword\":\"$newpw\"}" >/dev/null
+                  secret_set admin-password "$newpw"
+                  TOKEN=$(login "$newpw")
+                  [ -n "$TOKEN" ] || { echo "Login failed after password rotation"; exit 1; }
+                  echo "Rotated default admin password into $SECRET_NAME/admin-password"
+                else
+                  echo "Logged in with the default admin password (rotation disabled)"
+                fi
+              fi
+
+              # 2. Account API key
+              if [ "$CREATE_API_KEY" = 1 ] && [ -z "$(secret_get api-key)" ]; then
+                key=$(api /me/api-keys -X POST -d '{"name":"analytics-pack bootstrap"}' | jq -r '.key // empty')
+                [ -n "$key" ] || { echo "API key creation failed"; exit 1; }
+                secret_set api-key "$key"
+                echo "Created API key into $SECRET_NAME/api-key"
+              fi
+
+              # 3. Websites
+              printf '%s' "$WEBSITES_JSON" | jq -c '.[]' | while read -r w; do
+                id=$(printf '%s' "$w" | jq -r .id); name=$(printf '%s' "$w" | jq -r .name); domain=$(printf '%s' "$w" | jq -r .domain)
+                existing=$(api "/websites/$id" | jq -r '.id // empty')
+                if [ "$existing" = "$id" ]; then
+                  echo "Website $name ($domain) exists: $id"
+                else
+                  created=$(api /websites -X POST -d "$(jq -cn --arg id "$id" --arg name "$name" --arg domain "$domain" '{id:$id,name:$name,domain:$domain}')" | jq -r '.id // empty')
+                  [ "$created" = "$id" ] || { echo "Failed to create website $name"; exit 1; }
+                  echo "Created website $name ($domain): $id"
+                fi
+              done
+              echo "Bootstrap complete."
+{{- end }}

@@ -1,0 +1,207 @@
+# Default values for analytics-pack.
+#
+# Layout: the pack is engine-agnostic. Everything Nebari-specific lives under
+# `nebariapp:`, everything Umami-specific under `umami:`, and the database
+# under `postgres:`. A second engine would get its own top-level block and a
+# new `engine:` value; nothing under `nebariapp:` should need renaming.
+
+# =============================================================================
+# Nebari Integration
+# =============================================================================
+# NebariApp CR (https://github.com/nebari-dev/nebari-operator), rendered through
+# the nebari-app library chart's nebariApp template with templating enabled.
+nebariapp:
+  enabled: true
+  hostname: '{{ fail "nebariapp.hostname is required if nebariapp.enabled is true" }}'
+  service:
+    name: '{{ include "analytics-pack.fullname" . | toJson }}'
+    port: 3000
+  routing:
+    routes:
+      - pathPrefix: /
+    # Paths that must stay reachable WITHOUT a Keycloak session: the tracker
+    # script that other Nebari apps load, and the endpoints it posts events to.
+    # Umami itself answers these with Access-Control-Allow-Origin: *, so no
+    # gateway CORS configuration is needed. Exact matches on this public route
+    # take precedence over the "/" prefix on the protected route.
+    #
+    # Derived automatically from the umami.* settings below: always
+    # /script.js, /api/send and /api/batch, plus umami.trackerScriptName and
+    # umami.collectApiEndpoint if set, /mcp if umami.mcpEnabled, and /share/
+    # if umami.publicShareUrls. Add more via nebariapp.extraPublicRoutes.
+    publicRoutes: '{{ include "analytics-pack.publicRoutes" . }}'
+  # Extra routes appended to the derived publicRoutes list, e.g.
+  #   - pathPrefix: /api/scripts/
+  #     pathType: PathPrefix
+  extraPublicRoutes: []
+  auth:
+    enabled: true
+    provider: keycloak
+    provisionClient: true
+    # Auth is enforced at the gateway (operator default); Umami keeps its own
+    # login for dashboard users behind it. /oauth2/callback is the Envoy
+    # Gateway OIDC callback the IdP redirects back to.
+    redirectURI: /oauth2/callback
+    scopes:
+      - openid
+      - profile
+      - email
+      - groups
+    # Restrict the dashboard to members of these Keycloak groups. Empty = any
+    # authenticated user may reach the (Umami-login-protected) dashboard.
+    # groups:
+    #   - analytics-admins
+  # How this pack appears on the Nebari landing page portal.
+  landingPage:
+    enabled: true
+    displayName: "Analytics"
+    description: "Usage analytics for Nebari apps"
+    icon: "https://raw.githubusercontent.com/umami-software/umami/master/public/android-chrome-192x192.png"
+    category: "Analytics"
+    priority: 60
+    healthCheck:
+      enabled: true
+      path: /api/heartbeat
+      intervalSeconds: 30
+      timeoutSeconds: 5
+
+# =============================================================================
+# Engine
+# =============================================================================
+# Which analytics engine the pack deploys. Only "umami" exists today.
+engine: umami
+
+# =============================================================================
+# Umami (https://umami.is)
+# =============================================================================
+umami:
+  image:
+    repository: ghcr.io/umami-software/umami
+    # Empty = Chart.appVersion. Multi-arch (amd64/arm64).
+    tag: ""
+    pullPolicy: IfNotPresent
+  replicaCount: 1
+  # Recreate avoids two Umami versions running Prisma migrations at once.
+  strategy:
+    type: Recreate
+  # Init container that waits for the builtin Postgres before Umami starts
+  # (Umami exits immediately if its migrations cannot reach the database).
+  waitForDatabase: true
+  # Serve the tracker under a different name (e.g. "nebari.js") and/or collect
+  # events on a different path (e.g. "/api/collect") to dodge ad blockers.
+  # Empty keeps Umami's defaults (/script.js and /api/send). Either way both
+  # the default and the custom paths are public routes.
+  trackerScriptName: ""
+  collectApiEndpoint: ""
+  # Header to read the visitor IP from when the gateway uses a non-standard
+  # one. Empty = Umami's defaults (x-forwarded-for, x-real-ip, cf-connecting-ip).
+  clientIpHeader: ""
+  # Disable all outbound network calls from Umami (website icons etc).
+  privateMode: false
+  # Expose Umami's read-only MCP endpoint at /mcp (API-key auth). Adds /mcp to
+  # the public routes so MCP clients outside the gateway can reach it.
+  mcpEnabled: false
+  # Make Umami share URLs (/share/<id>) reachable without a Keycloak session.
+  publicShareUrls: false
+  # Count bots in statistics (Umami excludes them by default).
+  disableBotCheck: false
+  # Name of a pre-existing Secret holding "app-secret". Empty = the chart
+  # generates one once via an ArgoCD-safe PreSync Job. APP_SECRET must stay
+  # stable: sessions, share tokens and generated UUIDs all derive from it.
+  existingSecret: ""
+  # Websites to create in Umami (one per app that reports usage). The id is
+  # optional: by default it is derived deterministically from the domain
+  # (see the websites ConfigMap), so consumers can be configured before the
+  # bootstrap Job has run. Rendered into ConfigMap <release>-websites as
+  # "<slug>.id" / "<slug>.domain" plus tracker-url / collect-url.
+  websites: []
+  #  - name: Nebari Landing
+  #    domain: nebari.example.com
+  #  - name: Nebari Apps
+  #    domain: apps.nebari.example.com
+  #    id: 11111111-2222-5333-8444-555555555555   # optional explicit UUID
+  # Additional env vars (https://docs.umami.is/docs/environment-variables),
+  # e.g. TWO_FACTOR_ENCRYPTION_KEY, IGNORE_IP, REDIS_URL.
+  extraEnv: []
+  #  - name: IGNORE_IP
+  #    value: "10.0.0.0/8"
+  resources: {}
+  #  requests: {cpu: 100m, memory: 256Mi}
+  #  limits: {memory: 512Mi}
+  podAnnotations: {}
+  # The image runs as user "nextjs" (uid 1001).
+  podSecurityContext:
+    runAsNonRoot: true
+    runAsUser: 1001
+    runAsGroup: 1001
+    seccompProfile:
+      type: RuntimeDefault
+  securityContext:
+    allowPrivilegeEscalation: false
+    capabilities:
+      drop: ["ALL"]
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
+# =============================================================================
+# Secret bootstrap Job
+# =============================================================================
+# Creates the chart's Secret once (Helm pre-install/pre-upgrade hook and
+# ArgoCD PreSync hook) and patches in any missing key. Needs a kubectl image.
+secretInit:
+  image:
+    repository: alpine/kubectl
+    tag: "1.34.1"
+    pullPolicy: IfNotPresent
+
+# =============================================================================
+# Bootstrap Job
+# =============================================================================
+# Configures a fresh Umami through its API after every install/sync (Helm
+# post-install/post-upgrade hook and ArgoCD PostSync hook). Idempotent.
+bootstrap:
+  enabled: true
+  image:
+    repository: alpine/k8s   # kubectl + curl + jq, multi-arch
+    tag: "1.34.1"
+    pullPolicy: IfNotPresent
+  # Replace the default admin password (admin / umami) with a random one on
+  # first run and store it in the chart Secret under "admin-password".
+  rotateAdminPassword: true
+  # Create an account API key (Secret key "api-key") for scripted access to
+  # the Umami API and the MCP endpoint.
+  createApiKey: true
+
+# =============================================================================
+# PostgreSQL
+# =============================================================================
+postgres:
+  # builtin  - single-instance postgres StatefulSet managed by this chart;
+  #            password and DATABASE_URL are generated by the secret Job.
+  # external - bring your own (Postgres >= 12.14, timezone UTC recommended);
+  #            set external.existingSecret.
+  mode: builtin
+  database: umami
+  username: umami
+  image:
+    repository: postgres
+    tag: "16"
+    pullPolicy: IfNotPresent
+  storage:
+    size: 10Gi
+    storageClassName: ""  # empty = cluster default
+  resources: {}
+  podSecurityContext:
+    fsGroup: 999
+  securityContext:
+    allowPrivilegeEscalation: false
+  external:
+    # Secret with key "database-url" (postgresql://user:pass@host:5432/db).
+    existingSecret: ""
+
+# =============================================================================
+# Overrides
+# =============================================================================
+nameOverride: ""
+fullnameOverride: ""
