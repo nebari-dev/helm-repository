@@ -1,0 +1,1547 @@
+{
+  "uid": "nebari-cluster-problems",
+  "title": "Nebari Cluster Problems",
+  "description": "What needs attention in the cluster now: failing pods, short workloads, failed jobs, unhealthy nodes, full volumes and certificates that are not renewing. Empty tables are good news.",
+  "tags": [
+    "nebari",
+    "kubernetes"
+  ],
+  "schemaVersion": 39,
+  "version": 1,
+  "editable": true,
+  "graphTooltip": 1,
+  "refresh": "1m",
+  "timezone": "browser",
+  "time": {
+    "from": "now-6h",
+    "to": "now"
+  },
+  "annotations": {
+    "list": []
+  },
+  "links": [
+    {
+      "title": "Nebari dashboards",
+      "type": "dashboards",
+      "tags": [
+        "nebari"
+      ],
+      "asDropdown": true,
+      "includeVars": false,
+      "keepTime": true,
+      "targetBlank": false,
+      "icon": "external link",
+      "tooltip": "",
+      "url": ""
+    }
+  ],
+  "templating": {
+    "list": [
+      {
+        "name": "namespace",
+        "label": "Namespace",
+        "type": "query",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "mimir"
+        },
+        "query": {
+          "query": "label_values(kube_pod_info, namespace)",
+          "refId": "namespace"
+        },
+        "definition": "label_values(kube_pod_info, namespace)",
+        "regex": "",
+        "refresh": 2,
+        "sort": 1,
+        "multi": true,
+        "includeAll": true,
+        "allValue": ".+",
+        "current": {
+          "selected": true,
+          "text": [
+            "All"
+          ],
+          "value": [
+            "$__all"
+          ]
+        },
+        "hide": 0,
+        "options": []
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "title": "Pods with problems",
+      "description": "Pods that are crashing, cannot pull an image, cannot be scheduled, or have not been ready for 15 minutes. Listed below.",
+      "type": "stat",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "mimir"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 0,
+        "y": 0
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "noValue": "No data",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 0
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "textMode": "auto",
+        "wideLayout": true,
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "mimir"
+          },
+          "expr": "count(count by (namespace, pod) ((max by (namespace, pod, container, reason) (max_over_time(kube_pod_container_status_waiting_reason{namespace=~\"$namespace\", reason!~\"ContainerCreating|PodInitializing|ErrImagePull\"}[15m]) or max_over_time(kube_pod_init_container_status_waiting_reason{namespace=~\"$namespace\", reason!~\"ContainerCreating|PodInitializing|ErrImagePull\"}[15m])) and on (namespace, pod) max by (namespace, pod) (kube_pod_info{namespace=~\"$namespace\"})) or label_replace(((max by (namespace, pod) (kube_pod_status_unschedulable{namespace=~\"$namespace\"}) == 1) unless on (namespace, pod) (max by (namespace, pod, container, reason) (max_over_time(kube_pod_container_status_waiting_reason{namespace=~\"$namespace\", reason!~\"ContainerCreating|PodInitializing|ErrImagePull\"}[15m]) or max_over_time(kube_pod_init_container_status_waiting_reason{namespace=~\"$namespace\", reason!~\"ContainerCreating|PodInitializing|ErrImagePull\"}[15m])) and on (namespace, pod) max by (namespace, pod) (kube_pod_info{namespace=~\"$namespace\"}))), \"reason\", \"Unschedulable\", \"\", \"\") or label_replace((((max by (namespace, pod) (min_over_time(kube_pod_status_phase{phase=\"Pending\", namespace=~\"$namespace\"}[15m])) == 1) and on (namespace, pod) (max by (namespace, pod) (kube_pod_created{namespace=~\"$namespace\"}) < time() - 900)) unless on (namespace, pod) ((max by (namespace, pod, container, reason) (max_over_time(kube_pod_container_status_waiting_reason{namespace=~\"$namespace\", reason!~\"ContainerCreating|PodInitializing|ErrImagePull\"}[15m]) or max_over_time(kube_pod_init_container_status_waiting_reason{namespace=~\"$namespace\", reason!~\"ContainerCreating|PodInitializing|ErrImagePull\"}[15m])) and on (namespace, pod) max by (namespace, pod) (kube_pod_info{namespace=~\"$namespace\"})) or (max by (namespace, pod) (kube_pod_status_unschedulable{namespace=~\"$namespace\"}) == 1))), \"reason\", \"Pending over 15 minutes\", \"\", \"\") or label_replace((((max by (namespace, pod) (max_over_time(kube_pod_status_ready{condition=\"true\", namespace=~\"$namespace\"}[15m])) == 0) and on (namespace, pod) (max by (namespace, pod) (min_over_time(kube_pod_status_phase{phase=\"Running\", namespace=~\"$namespace\"}[15m])) == 1) and on (namespace, pod) (max by (namespace, pod) (kube_pod_created{namespace=~\"$namespace\"}) < time() - 900)) unless on (namespace, pod) (max by (namespace, pod, container, reason) (max_over_time(kube_pod_container_status_waiting_reason{namespace=~\"$namespace\", reason!~\"ContainerCreating|PodInitializing|ErrImagePull\"}[15m]) or max_over_time(kube_pod_init_container_status_waiting_reason{namespace=~\"$namespace\", reason!~\"ContainerCreating|PodInitializing|ErrImagePull\"}[15m])) and on (namespace, pod) max by (namespace, pod) (kube_pod_info{namespace=~\"$namespace\"}))), \"reason\", \"Running but not ready\", \"\", \"\"))) or 0 * count(kube_pod_info)",
+          "refId": "A",
+          "instant": true,
+          "range": false
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "title": "Workloads short of replicas",
+      "description": "Deployments, StatefulSets and DaemonSets with fewer ready pods than they ask for.",
+      "type": "stat",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "mimir"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 4,
+        "y": 0
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "noValue": "No data",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 0
+              },
+              {
+                "color": "orange",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "textMode": "auto",
+        "wideLayout": true,
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "mimir"
+          },
+          "expr": "count((max by (namespace, deployment) (kube_deployment_status_replicas_unavailable{namespace=~\"$namespace\"}) > 0) or (max by (namespace, statefulset) (kube_statefulset_replicas{namespace=~\"$namespace\"}) - max by (namespace, statefulset) (kube_statefulset_status_replicas_ready{namespace=~\"$namespace\"}) > 0) or (max by (namespace, daemonset) (kube_daemonset_status_desired_number_scheduled{namespace=~\"$namespace\"}) - max by (namespace, daemonset) (kube_daemonset_status_number_ready{namespace=~\"$namespace\"}) > 0)) or 0 * count(kube_pod_info)",
+          "refId": "A",
+          "instant": true,
+          "range": false
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "title": "Failed jobs",
+      "description": "Jobs that used up their retries. They count until the Job object is deleted.",
+      "type": "stat",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "mimir"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 8,
+        "y": 0
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "noValue": "No data",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 0
+              },
+              {
+                "color": "orange",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "textMode": "auto",
+        "wideLayout": true,
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "mimir"
+          },
+          "expr": "count((max by (namespace, job_name) (kube_job_failed{condition=\"true\", namespace=~\"$namespace\"}) == 1)) or 0 * count(kube_pod_info)",
+          "refId": "A",
+          "instant": true,
+          "range": false
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "title": "Nodes with problems",
+      "description": "Nodes that are not ready, or are short of memory, disk or process IDs. Not affected by the namespace filter.",
+      "type": "stat",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "mimir"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 12,
+        "y": 0
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "noValue": "No data",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 0
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "textMode": "auto",
+        "wideLayout": true,
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "mimir"
+          },
+          "expr": "count(count by (node) ((label_replace(max by (node) (kube_node_status_condition{condition=\"Ready\", status=\"true\"}) == 0, \"problem\", \"Not ready\", \"\", \"\") or max by (node, problem) (label_replace(kube_node_status_condition{condition=~\".+Pressure|NetworkUnavailable\", status=\"true\"}, \"problem\", \"$1\", \"condition\", \"(.+)\")) == 1))) or 0 * count(kube_node_info)",
+          "refId": "A",
+          "instant": true,
+          "range": false
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "title": "Volumes over 85% full",
+      "description": "Persistent volumes close to full. No data means the storage driver reports no usage, as on local kind clusters.",
+      "type": "stat",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "mimir"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 16,
+        "y": 0
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "noValue": "No data",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 0
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "textMode": "auto",
+        "wideLayout": true,
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "mimir"
+          },
+          "expr": "count(100 * max by (namespace, persistentvolumeclaim) (kubelet_volume_stats_used_bytes{namespace=~\"$namespace\"}) / (max by (namespace, persistentvolumeclaim) (kubelet_volume_stats_capacity_bytes{namespace=~\"$namespace\"}) > 0) > 85) or 0 * count(100 * max by (namespace, persistentvolumeclaim) (kubelet_volume_stats_used_bytes{namespace=~\"$namespace\"}) / (max by (namespace, persistentvolumeclaim) (kubelet_volume_stats_capacity_bytes{namespace=~\"$namespace\"}) > 0))",
+          "refId": "A",
+          "instant": true,
+          "range": false
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "title": "Certificates at risk",
+      "description": "Certificates that are not ready, or expire in under 21 days. cert-manager normally renews a 90-day certificate with 30 days left, so under 21 means a renewal is failing. Not affected by the namespace filter.",
+      "type": "stat",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "mimir"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 20,
+        "y": 0
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "noValue": "No data",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 0
+              },
+              {
+                "color": "orange",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "textMode": "auto",
+        "wideLayout": true,
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "mimir"
+          },
+          "expr": "count((((min by (namespace, name) (certmanager_certificate_expiration_timestamp_seconds > 0) - time()) / 86400) < 21 or max by (namespace, name) (certmanager_certificate_ready_status{condition=\"True\"}) == 0)) or 0 * count(certmanager_certificate_ready_status{condition=\"True\"})",
+          "refId": "A",
+          "instant": true,
+          "range": false
+        }
+      ]
+    },
+    {
+      "id": 7,
+      "title": "Pods with problems",
+      "description": "Problems seen in the last 15 minutes, so a pod that is between crashes still appears. Select a pod to open it.",
+      "type": "table",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "mimir"
+      },
+      "gridPos": {
+        "h": 10,
+        "w": 12,
+        "x": 0,
+        "y": 4
+      },
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "Nothing to report",
+          "custom": {
+            "align": "auto",
+            "cellOptions": {
+              "type": "auto"
+            },
+            "filterable": false
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Namespace"
+            },
+            "properties": [
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Open namespace ${__value.text}",
+                    "url": "/d/k8s_views_ns?var-namespace=${__value.text}&${__url_time_range}"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Pod"
+            },
+            "properties": [
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Open pod ${__value.text}",
+                    "url": "/d/k8s_views_pods?var-namespace=${__data.fields.Namespace}&var-pod=${__value.text}&${__url_time_range}"
+                  }
+                ]
+              },
+              {
+                "id": "custom.minWidth",
+                "value": 260
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Container"
+            },
+            "properties": [
+              {
+                "id": "noValue",
+                "value": "-"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Value"
+            },
+            "properties": [
+              {
+                "id": "custom.hidden",
+                "value": true
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false,
+          "reducer": [
+            "sum"
+          ],
+          "countRows": false,
+          "fields": ""
+        },
+        "sortBy": [
+          {
+            "displayName": "Namespace",
+            "desc": false
+          }
+        ]
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "mimir"
+          },
+          "expr": "(max by (namespace, pod, container, reason) (max_over_time(kube_pod_container_status_waiting_reason{namespace=~\"$namespace\", reason!~\"ContainerCreating|PodInitializing|ErrImagePull\"}[15m]) or max_over_time(kube_pod_init_container_status_waiting_reason{namespace=~\"$namespace\", reason!~\"ContainerCreating|PodInitializing|ErrImagePull\"}[15m])) and on (namespace, pod) max by (namespace, pod) (kube_pod_info{namespace=~\"$namespace\"})) or label_replace(((max by (namespace, pod) (kube_pod_status_unschedulable{namespace=~\"$namespace\"}) == 1) unless on (namespace, pod) (max by (namespace, pod, container, reason) (max_over_time(kube_pod_container_status_waiting_reason{namespace=~\"$namespace\", reason!~\"ContainerCreating|PodInitializing|ErrImagePull\"}[15m]) or max_over_time(kube_pod_init_container_status_waiting_reason{namespace=~\"$namespace\", reason!~\"ContainerCreating|PodInitializing|ErrImagePull\"}[15m])) and on (namespace, pod) max by (namespace, pod) (kube_pod_info{namespace=~\"$namespace\"}))), \"reason\", \"Unschedulable\", \"\", \"\") or label_replace((((max by (namespace, pod) (min_over_time(kube_pod_status_phase{phase=\"Pending\", namespace=~\"$namespace\"}[15m])) == 1) and on (namespace, pod) (max by (namespace, pod) (kube_pod_created{namespace=~\"$namespace\"}) < time() - 900)) unless on (namespace, pod) ((max by (namespace, pod, container, reason) (max_over_time(kube_pod_container_status_waiting_reason{namespace=~\"$namespace\", reason!~\"ContainerCreating|PodInitializing|ErrImagePull\"}[15m]) or max_over_time(kube_pod_init_container_status_waiting_reason{namespace=~\"$namespace\", reason!~\"ContainerCreating|PodInitializing|ErrImagePull\"}[15m])) and on (namespace, pod) max by (namespace, pod) (kube_pod_info{namespace=~\"$namespace\"})) or (max by (namespace, pod) (kube_pod_status_unschedulable{namespace=~\"$namespace\"}) == 1))), \"reason\", \"Pending over 15 minutes\", \"\", \"\") or label_replace((((max by (namespace, pod) (max_over_time(kube_pod_status_ready{condition=\"true\", namespace=~\"$namespace\"}[15m])) == 0) and on (namespace, pod) (max by (namespace, pod) (min_over_time(kube_pod_status_phase{phase=\"Running\", namespace=~\"$namespace\"}[15m])) == 1) and on (namespace, pod) (max by (namespace, pod) (kube_pod_created{namespace=~\"$namespace\"}) < time() - 900)) unless on (namespace, pod) (max by (namespace, pod, container, reason) (max_over_time(kube_pod_container_status_waiting_reason{namespace=~\"$namespace\", reason!~\"ContainerCreating|PodInitializing|ErrImagePull\"}[15m]) or max_over_time(kube_pod_init_container_status_waiting_reason{namespace=~\"$namespace\", reason!~\"ContainerCreating|PodInitializing|ErrImagePull\"}[15m])) and on (namespace, pod) max by (namespace, pod) (kube_pod_info{namespace=~\"$namespace\"}))), \"reason\", \"Running but not ready\", \"\", \"\")",
+          "refId": "A",
+          "format": "table",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "transformations": [
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "indexByName": {
+              "namespace": 0,
+              "pod": 1,
+              "container": 2,
+              "reason": 3,
+              "Value": 4
+            },
+            "renameByName": {
+              "namespace": "Namespace",
+              "pod": "Pod",
+              "container": "Container",
+              "reason": "Problem"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": 8,
+      "title": "Most container restarts",
+      "description": "Restarts over the selected time range, with why the container last stopped. OOMKilled means it ran out of memory.",
+      "type": "table",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "mimir"
+      },
+      "gridPos": {
+        "h": 10,
+        "w": 12,
+        "x": 12,
+        "y": 4
+      },
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "No restarts",
+          "custom": {
+            "align": "auto",
+            "cellOptions": {
+              "type": "auto"
+            },
+            "filterable": false
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Pod"
+            },
+            "properties": [
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Open pod ${__value.text}",
+                    "url": "/d/k8s_views_pods?var-namespace=${__data.fields.Namespace}&var-pod=${__value.text}&${__url_time_range}"
+                  }
+                ]
+              },
+              {
+                "id": "custom.minWidth",
+                "value": 230
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Namespace"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 150
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Container"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 105
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Restarts"
+            },
+            "properties": [
+              {
+                "id": "decimals",
+                "value": 0
+              },
+              {
+                "id": "custom.width",
+                "value": 105
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Last stop"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 100
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false,
+          "reducer": [
+            "sum"
+          ],
+          "countRows": false,
+          "fields": ""
+        },
+        "sortBy": [
+          {
+            "displayName": "Restarts",
+            "desc": true
+          }
+        ]
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "mimir"
+          },
+          "expr": "topk(15, round(sum by (namespace, pod, container) (increase(kube_pod_container_status_restarts_total{namespace=~\"$namespace\"}[$__range]))) > 0) * on (namespace, pod, container) group_left (reason) topk by (namespace, pod, container) (1, max by (namespace, pod, container, reason) (kube_pod_container_status_last_terminated_reason{namespace=~\"$namespace\"}))",
+          "refId": "A",
+          "format": "table",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "transformations": [
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "indexByName": {
+              "namespace": 0,
+              "pod": 1,
+              "container": 2,
+              "reason": 3,
+              "Value": 4
+            },
+            "renameByName": {
+              "namespace": "Namespace",
+              "pod": "Pod",
+              "container": "Container",
+              "reason": "Last stop",
+              "Value": "Restarts"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": 9,
+      "title": "Waiting containers by reason",
+      "description": "When problems started and whether they are growing. Each point covers the 15 minutes before it, so a container still counts while it is briefly running between crashes.",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "mimir"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 14
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "noValue": "No data",
+          "color": {
+            "mode": "palette-classic-by-name"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "linear",
+            "lineWidth": 2,
+            "fillOpacity": 0,
+            "showPoints": "never",
+            "spanNulls": false,
+            "stacking": {
+              "mode": "none"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "right",
+          "width": 300,
+          "calcs": [
+            "max"
+          ],
+          "sortBy": "Max",
+          "sortDesc": true,
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "mimir"
+          },
+          "expr": "sum by (reason) (max by (namespace, pod, container, reason) (max_over_time(kube_pod_container_status_waiting_reason{namespace=~\"$namespace\", reason!~\"ContainerCreating|PodInitializing|ErrImagePull\"}[15m])))",
+          "refId": "A",
+          "legendFormat": "{{reason}}"
+        }
+      ],
+      "interval": "1m"
+    },
+    {
+      "id": 10,
+      "title": "Container restarts by namespace",
+      "description": "Restarts in each interval. Namespaces with none are left out.",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "mimir"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 14
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "noValue": "No data",
+          "color": {
+            "mode": "palette-classic-by-name"
+          },
+          "custom": {
+            "drawStyle": "bars",
+            "lineInterpolation": "linear",
+            "lineWidth": 1,
+            "fillOpacity": 70,
+            "axisSoftMax": 1,
+            "showPoints": "never",
+            "spanNulls": false,
+            "stacking": {
+              "mode": "normal"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "right",
+          "width": 300,
+          "calcs": [
+            "max"
+          ],
+          "sortBy": "Max",
+          "sortDesc": true,
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "mimir"
+          },
+          "expr": "sum by (namespace) (increase(kube_pod_container_status_restarts_total{namespace=~\"$namespace\"}[$__rate_interval])) > 0",
+          "refId": "A",
+          "legendFormat": "{{namespace}}"
+        }
+      ],
+      "interval": "15m"
+    },
+    {
+      "id": 11,
+      "title": "Workloads short of replicas",
+      "description": "How many ready pods each workload lacks. During a stuck rollout, old and new pods both count.",
+      "type": "table",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "mimir"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 22
+      },
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "All workloads have their replicas",
+          "custom": {
+            "align": "auto",
+            "cellOptions": {
+              "type": "auto"
+            },
+            "filterable": false
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Namespace"
+            },
+            "properties": [
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Open namespace ${__value.text}",
+                    "url": "/d/k8s_views_ns?var-namespace=${__value.text}&${__url_time_range}"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Missing"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 90
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false,
+          "reducer": [
+            "sum"
+          ],
+          "countRows": false,
+          "fields": ""
+        },
+        "sortBy": [
+          {
+            "displayName": "Missing",
+            "desc": true
+          }
+        ]
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "mimir"
+          },
+          "expr": "sum by (namespace, workload, kind) (label_replace(label_replace(max by (namespace, deployment) (kube_deployment_status_replicas_unavailable{namespace=~\"$namespace\"}), \"workload\", \"$1\", \"deployment\", \"(.+)\"), \"kind\", \"Deployment\", \"\", \"\") or label_replace(label_replace((max by (namespace, statefulset) (kube_statefulset_replicas{namespace=~\"$namespace\"}) - max by (namespace, statefulset) (kube_statefulset_status_replicas_ready{namespace=~\"$namespace\"})), \"workload\", \"$1\", \"statefulset\", \"(.+)\"), \"kind\", \"StatefulSet\", \"\", \"\") or label_replace(label_replace((max by (namespace, daemonset) (kube_daemonset_status_desired_number_scheduled{namespace=~\"$namespace\"}) - max by (namespace, daemonset) (kube_daemonset_status_number_ready{namespace=~\"$namespace\"})), \"workload\", \"$1\", \"daemonset\", \"(.+)\"), \"kind\", \"DaemonSet\", \"\", \"\")) > 0",
+          "refId": "A",
+          "format": "table",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "transformations": [
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "indexByName": {
+              "namespace": 0,
+              "workload": 1,
+              "kind": 2,
+              "Value": 3
+            },
+            "renameByName": {
+              "namespace": "Namespace",
+              "workload": "Workload",
+              "kind": "Kind",
+              "Value": "Missing"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": 12,
+      "title": "Failed jobs",
+      "description": "Jobs that used up their retries, newest first.",
+      "type": "table",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "mimir"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 22
+      },
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "No failed jobs",
+          "custom": {
+            "align": "auto",
+            "cellOptions": {
+              "type": "auto"
+            },
+            "filterable": false
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Namespace"
+            },
+            "properties": [
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Open namespace ${__value.text}",
+                    "url": "/d/k8s_views_ns?var-namespace=${__value.text}&${__url_time_range}"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Age"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "s"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false,
+          "reducer": [
+            "sum"
+          ],
+          "countRows": false,
+          "fields": ""
+        },
+        "sortBy": [
+          {
+            "displayName": "Age",
+            "desc": false
+          }
+        ]
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "mimir"
+          },
+          "expr": "(time() - max by (namespace, job_name) (kube_job_created{namespace=~\"$namespace\"})) and (max by (namespace, job_name) (kube_job_failed{condition=\"true\", namespace=~\"$namespace\"}) == 1)",
+          "refId": "A",
+          "format": "table",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "transformations": [
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "indexByName": {
+              "namespace": 0,
+              "job_name": 1,
+              "Value": 2
+            },
+            "renameByName": {
+              "namespace": "Namespace",
+              "job_name": "Job",
+              "Value": "Age"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": 13,
+      "title": "Nodes with problems",
+      "description": "Not affected by the namespace filter.",
+      "type": "table",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "mimir"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 0,
+        "y": 30
+      },
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "All nodes are healthy",
+          "custom": {
+            "align": "auto",
+            "cellOptions": {
+              "type": "auto"
+            },
+            "filterable": false
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Node"
+            },
+            "properties": [
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Open node dashboard",
+                    "url": "/d/k8s_views_nodes?var-node=${__value.text}&${__url_time_range}"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Value"
+            },
+            "properties": [
+              {
+                "id": "custom.hidden",
+                "value": true
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false,
+          "reducer": [
+            "sum"
+          ],
+          "countRows": false,
+          "fields": ""
+        },
+        "sortBy": []
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "mimir"
+          },
+          "expr": "(label_replace(max by (node) (kube_node_status_condition{condition=\"Ready\", status=\"true\"}) == 0, \"problem\", \"Not ready\", \"\", \"\") or max by (node, problem) (label_replace(kube_node_status_condition{condition=~\".+Pressure|NetworkUnavailable\", status=\"true\"}, \"problem\", \"$1\", \"condition\", \"(.+)\")) == 1)",
+          "refId": "A",
+          "format": "table",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "transformations": [
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "indexByName": {
+              "node": 0,
+              "problem": 1,
+              "Value": 2
+            },
+            "renameByName": {
+              "node": "Node",
+              "problem": "Problem"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": 14,
+      "title": "Fullest volumes",
+      "description": "The ten fullest persistent volumes. Empty when the storage driver reports no usage.",
+      "type": "table",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "mimir"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 8,
+        "y": 30
+      },
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "No volume usage reported",
+          "custom": {
+            "align": "auto",
+            "cellOptions": {
+              "type": "auto"
+            },
+            "filterable": false
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Namespace"
+            },
+            "properties": [
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Open namespace ${__value.text}",
+                    "url": "/d/k8s_views_ns?var-namespace=${__value.text}&${__url_time_range}"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Used"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "percent"
+              },
+              {
+                "id": "min",
+                "value": 0
+              },
+              {
+                "id": "max",
+                "value": 100
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "green",
+                      "value": null
+                    },
+                    {
+                      "color": "orange",
+                      "value": 75
+                    },
+                    {
+                      "color": "red",
+                      "value": 85
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "gauge",
+                  "mode": "basic",
+                  "valueDisplayMode": "text"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false,
+          "reducer": [
+            "sum"
+          ],
+          "countRows": false,
+          "fields": ""
+        },
+        "sortBy": [
+          {
+            "displayName": "Used",
+            "desc": true
+          }
+        ]
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "mimir"
+          },
+          "expr": "topk(10, 100 * max by (namespace, persistentvolumeclaim) (kubelet_volume_stats_used_bytes{namespace=~\"$namespace\"}) / (max by (namespace, persistentvolumeclaim) (kubelet_volume_stats_capacity_bytes{namespace=~\"$namespace\"}) > 0))",
+          "refId": "A",
+          "format": "table",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "transformations": [
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "indexByName": {
+              "namespace": 0,
+              "persistentvolumeclaim": 1,
+              "Value": 2
+            },
+            "renameByName": {
+              "namespace": "Namespace",
+              "persistentvolumeclaim": "Volume claim",
+              "Value": "Used"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": 15,
+      "title": "Certificates at risk",
+      "description": "Not ready, or expiring in under 21 days. Not affected by the namespace filter.",
+      "type": "table",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "mimir"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 16,
+        "y": 30
+      },
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "All certificates are healthy",
+          "custom": {
+            "align": "auto",
+            "cellOptions": {
+              "type": "auto"
+            },
+            "filterable": false
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Days left"
+            },
+            "properties": [
+              {
+                "id": "decimals",
+                "value": 0
+              },
+              {
+                "id": "custom.width",
+                "value": 110
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Ready"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 110
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false,
+          "reducer": [
+            "sum"
+          ],
+          "countRows": false,
+          "fields": ""
+        },
+        "sortBy": [
+          {
+            "displayName": "Days left",
+            "desc": false
+          }
+        ]
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "mimir"
+          },
+          "expr": "label_replace((((min by (namespace, name) (certmanager_certificate_expiration_timestamp_seconds > 0) - time()) / 86400) and on (namespace, name) (max by (namespace, name) (certmanager_certificate_ready_status{condition=\"True\"}) == 0)), \"ready\", \"No\", \"\", \"\") or label_replace((0 * (max by (namespace, name) (certmanager_certificate_ready_status{condition=\"True\"}) == 0) unless on (namespace, name) ((min by (namespace, name) (certmanager_certificate_expiration_timestamp_seconds > 0) - time()) / 86400)), \"ready\", \"Never issued\", \"\", \"\") or label_replace(((((min by (namespace, name) (certmanager_certificate_expiration_timestamp_seconds > 0) - time()) / 86400) < 21) unless on (namespace, name) (max by (namespace, name) (certmanager_certificate_ready_status{condition=\"True\"}) == 0)), \"ready\", \"Yes\", \"\", \"\")",
+          "refId": "A",
+          "format": "table",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "transformations": [
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "indexByName": {
+              "namespace": 0,
+              "name": 1,
+              "ready": 2,
+              "Value": 3
+            },
+            "renameByName": {
+              "namespace": "Namespace",
+              "name": "Certificate",
+              "ready": "Ready",
+              "Value": "Days left"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1130,18 +1130,18 @@ KC_TWO_OUT="$(helm template test "$CHART" --namespace default --set nebariapp.en
   = '["/var/log/pods/idp_keycloak-keycloakx-*_*/keycloak/*.log*","/var/log/pods/keycloak_keycloak-keycloakx-*_*/keycloak/*.log*"]' ] \
   || fail "each keycloak source must read its own namespace only"
 
-# `helm upgrade --reuse-values` from 0.3.2 replaces this chart's defaults with
-# the old release's, which have no audit or lokiAudit key. That must render
-# nothing new and not fail (Helm leaves a dependency on when its condition key
-# is missing).
+# Values with no audit or lokiAudit key must render nothing new and not fail
+# (Helm leaves a dependency on when its condition key is missing). This is not
+# `helm upgrade --reuse-values` from 0.3.2, which also brings the old Loki
+# chart's defaults, and today's Loki chart's schema refuses those.
 REUSE_CHART="$(mktemp -d)"
 trap 'rm -rf "$REUSE_CHART"' EXIT
 cp -r "$CHART" "$REUSE_CHART/chart"
 yq -i 'del(.audit) | del(.lokiAudit)' "$REUSE_CHART/chart/values.yaml"
 REUSE_OUT="$(helm template test "$REUSE_CHART/chart" --namespace default --set nebariapp.enabled=false \
-  --set grafana.adminPassword=fixed-for-diff 2>&1)" || fail "a render with 0.3.2's values must not fail: ${REUSE_OUT}"
+  --set grafana.adminPassword=fixed-for-diff 2>&1)" || fail "a render with no audit or lokiAudit values must not fail: ${REUSE_OUT}"
 diff <(yq -o json -I0 'select(.kind != null)' <<<"$REUSE_OUT") <(yq -o json -I0 'select(.kind != null)' <<<"$SAME_OFF") >/dev/null \
-  || fail "a render with 0.3.2's values must render exactly what audit.enabled=false renders"
+  || fail "a render with no audit or lokiAudit values must render exactly what audit.enabled=false renders"
 
 # Reused from a release with audit and no audit.route: no route, and no failure.
 cp "$CHART/values.yaml" "$REUSE_CHART/chart/values.yaml"
@@ -1149,6 +1149,30 @@ yq -i 'del(.audit.route)' "$REUSE_CHART/chart/values.yaml"
 NO_ROUTE_OUT="$(helm template test "$REUSE_CHART/chart" --namespace default --set nebariapp.enabled=false \
   --set audit.enabled=true 2>&1)" || fail "a render with audit values and no audit.route must not fail: ${NO_ROUTE_OUT}"
 [ -z "$(yq -N "$route_kinds | .metadata.name" <<<"$NO_ROUTE_OUT")" ] || fail "audit values with no audit.route must render no route"
+
+# --- The dashboards in dashboards/ ---
+# Every install gets these, so each must load (valid JSON, its own uid, named for
+# its file) and must read Mimir only, by the uid this chart provisions.
+dash_cm='select(.kind == "ConfigMap" and .metadata.name == "test-nebari-lgtm-pack-dashboards")'
+dash_files="$(yq -o json -I0 "$dash_cm" <<<"$DEFAULT_OUT" | jq -r '.data | keys[]')"
+[ "$dash_files" = "nebari-capacity-and-waste.json
+nebari-cluster-problems.json
+nebari-gateway-traffic.json
+nebari-software-pack-health.json" ] || fail "the dashboards ConfigMap must hold the four Nebari dashboards, got: ${dash_files//$'\n'/, }"
+for file in $dash_files; do
+  shipped_json="$(yq -o json -I0 "$dash_cm" <<<"$DEFAULT_OUT" | jq -r --arg f "$file" '.data[$f]')"
+  jq -e . <<<"$shipped_json" >/dev/null || fail "${file} must be valid JSON"
+  [ "$(jq -r '.uid' <<<"$shipped_json")" = "${file%.json}" ] || fail "${file}: the uid must be the file's name"
+  [ "$(jq -c '[.. | objects | .datasource? // empty | .uid] | unique' <<<"$shipped_json")" = '["mimir"]' ] \
+    || fail "${file}: every panel, query and variable must use the Mimir data source"
+  [ "$(jq '[.panels[] | select((.targets // []) | length == 0)] | length' <<<"$shipped_json")" = 0 ] \
+    || fail "${file}: every panel must have a query"
+done
+# An InferencePool route (an LLM model) always reports zero healthy backends. Only
+# clusters that get their endpoints from the gateway may count as down.
+pack_health="$(yq -o json -I0 "$dash_cm" <<<"$DEFAULT_OUT" | jq -r '.data["nebari-software-pack-health.json"]')"
+[ "$(jq '[.panels[].targets[].expr | select(contains("membership_healthy") and (contains("envoy_cluster_update_success") | not))] | length' <<<"$pack_health")" = 0 ] \
+  || fail "the pack health dashboard must not read backend health without checking envoy_cluster_update_success: LLM routes would show as down"
 
 # --- The audit dashboard and alert rules (audit.enabled, journey 10) ---
 # An operator sees in Grafana when audit events stop going out, are set aside,
