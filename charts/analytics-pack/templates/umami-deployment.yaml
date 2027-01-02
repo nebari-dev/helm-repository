@@ -213,6 +213,7 @@ spec:
             optional: true
             items:
               - {key: admin-password, path: admin-password}
+              - {key: team-id, path: team-id}
         - name: sso-oidc
           secret:
             secretName: {{ include "analytics-pack.fullname" . }}-oidc-client

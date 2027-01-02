@@ -133,7 +133,7 @@ export function accountId({ iss, sub }) {
   return `${h.slice(0, 8)}-${h.slice(8, 12)}-5${h.slice(13, 16)}-8${h.slice(17, 20)}-${h.slice(20, 32)}`;
 }
 
-export function createAccounts({ upstream, adminPassword, policy, fetch = globalThis.fetch, now = Date.now, log = console.log }) {
+export function createAccounts({ upstream, adminPassword, teamId = () => '', policy, fetch = globalThis.fetch, now = Date.now, log = console.log }) {
   const sessions = new Map();
   const pending = new Map();
   let adminToken;
@@ -193,6 +193,31 @@ export function createAccounts({ upstream, adminPassword, policy, fetch = global
     throw new Refusal(403, 'no-account', 'Umami would not create an account for you.');
   }
 
+  // Umami lists only the websites a person owns, or those of a team they are
+  // in, even for admins. The bootstrap Job keeps the chart's websites in one
+  // team. Returns its id, or '' when the person is not in it: a missing team
+  // must not keep anybody out.
+  async function joinTeam(id, role) {
+    const team = teamId();
+    if (!team) return '';
+    try {
+      const found = await asAdmin('GET', `/teams/${team}`);
+      if (!found.ok || found.data?.id !== team) throw new Error('the shared team does not exist');
+      const wanted = role === 'admin' ? 'team-manager' : 'team-view-only';
+      const member = await asAdmin('GET', `/teams/${team}/users/${id}`);
+      if (!member.ok) throw new Error(`HTTP ${member.status} looking up a team member`);
+      if (member.data?.role === wanted) return team;
+      const { ok, status } = member.data
+        ? await asAdmin('POST', `/teams/${team}/users/${id}`, { role: wanted })
+        : await asAdmin('POST', `/teams/${team}/users`, { userId: id, role: wanted });
+      if (!ok) throw new Error(`HTTP ${status} setting a team member`);
+      return team;
+    } catch (e) {
+      log(`could not add ${id} to the shared team: ${e.message}`);
+      return '';
+    }
+  }
+
   async function signIn(id, claims, role) {
     const account = (await getAccount(id)) ?? (await createAccount(id, claims, role));
     if (account.role !== role) {
@@ -208,18 +233,20 @@ export function createAccounts({ upstream, adminPassword, policy, fetch = global
       token = await login(account.username, passwordOf(id));
     }
     if (!token) throw new Error('Umami refused a sign-in');
+    const session = { token, role, team: await joinTeam(id, role), expires: now() + SESSION_TTL_MS };
     if (sessions.size >= MAX_SESSIONS) sessions.delete(sessions.keys().next().value);
-    sessions.set(id, { token, role, expires: now() + SESSION_TTL_MS });
-    return token;
+    sessions.set(id, session);
+    return session;
   }
 
   return {
-    async tokenFor(claims) {
+    /** The person's `token`, and the `team` to show them first, if any. */
+    async sessionFor(claims) {
       const role = roleFor(claims, policy);
       if (!role) throw new Refusal(403, 'no-role', 'Your account has no access to analytics. Ask an admin to add you to a group that does.');
       const id = accountId(claims);
       const session = sessions.get(id);
-      if (session && session.role === role && session.expires > now()) return session.token;
+      if (session && session.role === role && session.expires > now()) return session;
       const key = `${id} ${role}`;
       if (!pending.has(key)) {
         pending.set(key, signIn(id, claims, role).finally(() => pending.delete(key)));
@@ -323,16 +350,27 @@ export function createProxy({ upstream, publicRoutes, verify, accounts, log = co
     if (pathname === '/login' || pathname.startsWith('/login/')) {
       // Umami sends people here when it has no user. Signing in again shows
       // the reason if it fails, and otherwise there is nothing to do here.
-      await accounts.tokenFor(claims);
+      await accounts.sessionFor(claims);
       res.writeHead(302, { location: '/', 'cache-control': 'no-store' });
       return res.end();
+    }
+
+    // Umami opens on the person's own websites, which are usually none. Only a
+    // page load is redirected: Umami goes to / by itself when a team fails to
+    // load, and must be able to leave it.
+    if (pathname === '/' && req.headers['sec-fetch-dest'] === 'document') {
+      const { team } = await accounts.sessionFor(claims);
+      if (team) {
+        res.writeHead(302, { location: `/teams/${team}/websites`, 'cache-control': 'no-store' });
+        return res.end();
+      }
     }
 
     const headers = forwardHeaders(req.headers, ['authorization']);
     if (!pathname.startsWith('/api/')) return forward(req, res, headers);
 
     if (!isSameOrigin(req)) throw new Refusal(403, 'cross-origin', 'This request came from another site.');
-    headers.authorization = `Bearer ${await accounts.tokenFor(claims)}`;
+    headers.authorization = `Bearer ${(await accounts.sessionFor(claims)).token}`;
     forward(req, res, headers, status => {
       if (status === 401) accounts.forget(claims);
     });
@@ -374,6 +412,7 @@ function main(env) {
     accounts: createAccounts({
       upstream: env.UPSTREAM,
       adminPassword,
+      teamId: () => readSecret(env.ADMIN_DIR, 'team-id'),
       policy: { adminGroups: JSON.parse(env.ADMIN_GROUPS), defaultRole: env.DEFAULT_ROLE },
     }),
   });
