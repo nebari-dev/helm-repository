@@ -126,6 +126,18 @@ grafana_app="$(tar xzOf "$(subchart_tgz grafana)" grafana/Chart.yaml | yq '.appV
 abort="$(yq -N 'select(.kind == "ConfigMap" and .metadata.name == "loki") | .data."config.yaml"' <<<"$DEFAULT_OUT" | yq '.memberlist.abort_if_cluster_join_fails')"
 [ "$abort" = "false" ] || fail "the shared Loki must not abort when it cannot join memberlist, got [${abort}]"
 
+# --- Shared Loki retention (issue #52) ---
+# Without all three, Loki keeps every log until its volume fills, then takes no
+# more. Retention also turns on the API for deleting logs, which has no
+# authentication here, so that stays off.
+shared_loki_config="$(yq 'select(.kind == "ConfigMap" and .metadata.name == "loki") | .data."config.yaml"' <<<"$DEFAULT_OUT")"
+[ -n "$shared_loki_config" ] || fail "the shared Loki must render its ConfigMap loki"
+for want in '.compactor.retention_enabled=true' '.compactor.delete_request_store=filesystem' \
+  '.limits_config.retention_period=30d' '.limits_config.deletion_mode=disabled'; do
+  got="$(yq "${want%%=*}" <<<"$shared_loki_config")"
+  [ "$got" = "${want#*=}" ] || fail "shared Loki setting ${want%%=*} must be ${want#*=}, got ${got}"
+done
+
 # --- Services this chart's datasources, collector override and Promtail point at ---
 # service_ports <var-name> <service-name>: its ports, sorted, on one line.
 service_ports() {
@@ -1152,19 +1164,23 @@ NO_ROUTE_OUT="$(helm template test "$REUSE_CHART/chart" --namespace default --se
 
 # --- The dashboards in dashboards/ ---
 # Every install gets these, so each must load (valid JSON, its own uid, named for
-# its file) and must read Mimir only, by the uid this chart provisions.
+# its file) and must read only the data sources this chart provisions, by uid:
+# Mimir, and Loki for the logs dashboard.
 dash_cm='select(.kind == "ConfigMap" and .metadata.name == "test-nebari-lgtm-pack-dashboards")'
 dash_files="$(yq -o json -I0 "$dash_cm" <<<"$DEFAULT_OUT" | jq -r '.data | keys[]')"
 [ "$dash_files" = "nebari-capacity-and-waste.json
 nebari-cluster-problems.json
 nebari-gateway-traffic.json
-nebari-software-pack-health.json" ] || fail "the dashboards ConfigMap must hold the four Nebari dashboards, got: ${dash_files//$'\n'/, }"
+nebari-logs-overview.json
+nebari-software-pack-health.json" ] || fail "the dashboards ConfigMap must hold the five Nebari dashboards, got: ${dash_files//$'\n'/, }"
 for file in $dash_files; do
   shipped_json="$(yq -o json -I0 "$dash_cm" <<<"$DEFAULT_OUT" | jq -r --arg f "$file" '.data[$f]')"
   jq -e . <<<"$shipped_json" >/dev/null || fail "${file} must be valid JSON"
   [ "$(jq -r '.uid' <<<"$shipped_json")" = "${file%.json}" ] || fail "${file}: the uid must be the file's name"
-  [ "$(jq -c '[.. | objects | .datasource? // empty | .uid] | unique' <<<"$shipped_json")" = '["mimir"]' ] \
-    || fail "${file}: every panel, query and variable must use the Mimir data source"
+  want_sources='["mimir"]'
+  [ "$file" != nebari-logs-overview.json ] || want_sources='["loki","mimir"]'
+  [ "$(jq -c '[.. | objects | .datasource? // empty | .uid] | unique' <<<"$shipped_json")" = "$want_sources" ] \
+    || fail "${file}: every panel, query and variable must use the data sources ${want_sources}"
   [ "$(jq '[.panels[] | select((.targets // []) | length == 0)] | length' <<<"$shipped_json")" = 0 ] \
     || fail "${file}: every panel must have a query"
 done
@@ -1173,6 +1189,14 @@ done
 pack_health="$(yq -o json -I0 "$dash_cm" <<<"$DEFAULT_OUT" | jq -r '.data["nebari-software-pack-health.json"]')"
 [ "$(jq '[.panels[].targets[].expr | select(contains("membership_healthy") and (contains("envoy_cluster_update_success") | not))] | length' <<<"$pack_health")" = 0 ] \
   || fail "the pack health dashboard must not read backend health without checking envoy_cluster_update_success: LLM routes would show as down"
+
+# While its delete API is off, Loki logs this line for every part of a query. An
+# error count that includes it goes up each time someone opens the dashboard.
+logs_overview="$(yq -o json -I0 "$dash_cm" <<<"$DEFAULT_OUT" | jq -r '.data["nebari-logs-overview.json"]')"
+[ "$(jq '[.panels[].targets[].expr | select(contains("detected_level") and (contains("!= `error loading cache generation numbers`") | not))] | length' <<<"$logs_overview")" = 0 ] \
+  || fail "the logs dashboard must leave Loki's cache generation errors out of its error counts"
+# Each refresh makes Loki log more of them, and they fill the volume.
+[ "$(jq -r '.refresh' <<<"$logs_overview")" = "" ] || fail "the logs dashboard must not refresh by itself"
 
 # --- The audit dashboard and alert rules (audit.enabled, journey 10) ---
 # An operator sees in Grafana when audit events stop going out, are set aside,
