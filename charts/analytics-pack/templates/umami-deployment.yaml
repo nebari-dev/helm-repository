@@ -22,9 +22,14 @@ spec:
       labels:
         {{- include "analytics-pack.selectorLabels" . | nindent 8 }}
         app.kubernetes.io/component: umami
-      {{- with .Values.umami.podAnnotations }}
+      {{- if or .Values.umami.podAnnotations .Values.sso.enabled }}
       annotations:
+        {{- with .Values.umami.podAnnotations }}
         {{- toYaml . | nindent 8 }}
+        {{- end }}
+        {{- if .Values.sso.enabled }}
+        checksum/sso-proxy: {{ .Files.Get "files/sso-proxy.mjs" | sha256sum }}
+        {{- end }}
       {{- end }}
     spec:
       {{- with .Values.umami.podSecurityContext }}
@@ -138,4 +143,82 @@ spec:
           resources:
             {{- toYaml . | nindent 12 }}
           {{- end }}
+        {{- if .Values.sso.enabled }}
+        - name: sso-proxy
+          image: "{{ .Values.umami.image.repository }}:{{ .Values.umami.image.tag | default .Chart.AppVersion }}"
+          imagePullPolicy: {{ .Values.umami.image.pullPolicy }}
+          command: ["node", "/sso/sso-proxy.mjs"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          ports:
+            - name: sso
+              containerPort: 8080
+              protocol: TCP
+          env:
+            - name: PORT
+              value: "8080"
+            - name: UPSTREAM
+              value: "http://127.0.0.1:3000"
+            - name: PUBLIC_ROUTES
+              value: {{ include "analytics-pack.publicRoutes" . | quote }}
+            - name: ADMIN_GROUPS
+              value: {{ .Values.sso.adminGroups | toJson | quote }}
+            - name: DEFAULT_ROLE
+              value: {{ .Values.sso.defaultRole | quote }}
+            - name: SSO_ISSUER
+              value: {{ .Values.sso.issuer | quote }}
+            - name: SSO_JWKS_URL
+              value: {{ .Values.sso.jwksUrl | quote }}
+            - name: ADMIN_DIR
+              value: /secrets/admin
+            - name: OIDC_DIR
+              value: /secrets/oidc
+          volumeMounts:
+            - name: sso-proxy
+              mountPath: /sso
+              readOnly: true
+            - name: sso-admin
+              mountPath: /secrets/admin
+              readOnly: true
+            - name: sso-oidc
+              mountPath: /secrets/oidc
+              readOnly: true
+          readinessProbe:
+            httpGet:
+              path: /api/heartbeat
+              port: sso
+            periodSeconds: 10
+            timeoutSeconds: 3
+          livenessProbe:
+            tcpSocket:
+              port: sso
+            periodSeconds: 30
+          {{- with .Values.sso.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+      volumes:
+        - name: sso-proxy
+          configMap:
+            name: {{ include "analytics-pack.fullname" . }}-sso-proxy
+        # Both are optional because they can appear after the pod starts: the
+        # bootstrap Job writes one, nebari-operator the other. Only the keys
+        # the proxy needs are mounted.
+        - name: sso-admin
+          secret:
+            secretName: {{ include "analytics-pack.secretName" . }}
+            optional: true
+            items:
+              - {key: admin-password, path: admin-password}
+        - name: sso-oidc
+          secret:
+            secretName: {{ include "analytics-pack.fullname" . }}-oidc-client
+            optional: true
+            items:
+              - {key: client-id, path: client-id}
+              - {key: issuer-url, path: issuer-url}
+        {{- end }}
 {{- end }}
