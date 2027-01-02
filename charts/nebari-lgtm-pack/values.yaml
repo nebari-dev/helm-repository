@@ -413,6 +413,20 @@ loki:
             period: 24h
     storage:
       type: filesystem
+    # Delete logs older than limits_config.retention_period. Without this, Loki
+    # keeps every log and stops taking new ones when its volume fills.
+    # With object storage, set delete_request_store to its type (for example s3).
+    compactor:
+      retention_enabled: true
+      delete_request_store: filesystem
+    limits_config:
+      # At least 24h. It limits age, not size: see persistence.size below.
+      retention_period: 30d
+      # Retention also turns on Loki's API for deleting logs, and this Loki has
+      # no authentication. Disabled, that API answers 403. Retention still runs,
+      # but Loki logs "error loading cache generation numbers" for each part of a
+      # query. Queries still work.
+      deletion_mode: disabled
   singleBinary:
     replicas: 1
     persistence:
