@@ -15,7 +15,8 @@ nebariapp:
   hostname: '{{ fail "nebariapp.hostname is required if nebariapp.enabled is true" }}'
   service:
     name: '{{ include "analytics-pack.fullname" . | toJson }}'
-    port: 3000
+    # 3000 is Umami itself, 8080 the single sign-on proxy in front of it.
+    port: '{{ ternary 8080 3000 .Values.sso.enabled }}'
   routing:
     routes:
       - pathPrefix: /
@@ -39,8 +40,12 @@ nebariapp:
     provider: keycloak
     provisionClient: true
     # Auth is enforced at the gateway (operator default); Umami keeps its own
-    # login for dashboard users behind it. /oauth2/callback is the Envoy
-    # Gateway OIDC callback the IdP redirects back to.
+    # login for dashboard users behind it unless sso.enabled. /oauth2/callback
+    # is the Envoy Gateway OIDC callback the IdP redirects back to.
+    enforceAtGateway: true
+    # Single sign-on reads the person's access token. Without it this stays
+    # off: the gateway's token would replace the one Umami's dashboard sends.
+    forwardAccessToken: '{{ .Values.sso.enabled }}'
     redirectURI: /oauth2/callback
     scopes:
       - openid
@@ -64,6 +69,35 @@ nebariapp:
       path: /api/heartbeat
       intervalSeconds: 30
       timeoutSeconds: 5
+
+# =============================================================================
+# Single sign-on
+# =============================================================================
+# One login instead of two: a proxy in the Umami pod signs people in to Umami
+# with their Keycloak session and creates their account on the first visit.
+# Needs nebariapp.enabled, nebariapp.auth.enabled and admin-password in the
+# chart Secret (the bootstrap Job puts it there).
+sso:
+  enabled: false
+  # Members of these Keycloak groups are Umami admins. Same form as
+  # nebariapp.auth.groups: a full path, the leading slash is optional.
+  adminGroups: []
+  #  - analytics-admins
+  # Umami role of everyone else the gateway lets in:
+  #   view-only - sees the websites of the Umami teams they are added to
+  #   user      - also creates websites of their own
+  #   none      - no access
+  defaultRole: view-only
+  # Token issuer. Empty = issuer-url in the OIDC client Secret that
+  # nebari-operator creates.
+  issuer: ""
+  # Where the proxy fetches the realm's signing keys. Empty = the issuer's.
+  # Set the in-cluster address if pods cannot reach or trust the public one:
+  # http://<keycloak service>/realms/<realm>/protocol/openid-connect/certs
+  jwksUrl: ""
+  resources: {}
+  #  requests: {cpu: 20m, memory: 64Mi}
+  #  limits: {memory: 192Mi}
 
 # =============================================================================
 # Engine

@@ -1,0 +1,22 @@
+{{- if .Values.sso.enabled }}
+{{- if not (and .Values.nebariapp.enabled .Values.nebariapp.auth.enabled) }}
+{{- fail "sso.enabled needs nebariapp.enabled and nebariapp.auth.enabled: it signs people in with their Keycloak session" }}
+{{- end }}
+{{- if and .Values.bootstrap.enabled (not .Values.bootstrap.rotateAdminPassword) }}
+{{- fail "sso.enabled needs bootstrap.rotateAdminPassword: the proxy reads the stored admin-password" }}
+{{- end }}
+{{- if not (has .Values.sso.defaultRole (list "view-only" "user" "none")) }}
+{{- fail (printf "sso.defaultRole must be view-only, user or none, not %q" .Values.sso.defaultRole) }}
+{{- end }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "analytics-pack.fullname" . }}-sso-proxy
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "analytics-pack.labels" . | nindent 4 }}
+    app.kubernetes.io/component: umami
+data:
+  sso-proxy.mjs: |
+    {{- .Files.Get "files/sso-proxy.mjs" | nindent 4 }}
+{{- end }}
