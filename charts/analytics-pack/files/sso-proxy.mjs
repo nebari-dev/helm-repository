@@ -288,6 +288,20 @@ export function isSameOrigin({ method, headers }) {
   return reads;
 }
 
+/**
+ * Umami's home lists only the websites a person owns. This makes that list
+ * include those of the shared team, which Umami offers to a team's managers;
+ * view-only people, who cannot own any, get the team's list instead.
+ */
+export function listUrl(url, id, { role, team }) {
+  const { pathname, searchParams } = new URL(url, 'http://umami');
+  if (!team || pathname !== `/api/users/${id}/websites`) return url;
+  if (role === 'view-only') return `/api/teams/${team}/websites?${searchParams}`;
+  if (role !== 'admin') return url;
+  searchParams.set('includeTeams', 'true');
+  return `${pathname}?${searchParams}`;
+}
+
 function forwardHeaders(headers, drop = []) {
   const skip = new Set([...HOP_BY_HOP, ...drop]);
   for (const name of String(headers.connection ?? '').split(',')) skip.add(name.trim().toLowerCase());
@@ -317,11 +331,11 @@ export function createProxy({ upstream, publicRoutes, verify, accounts, log = co
   const target = new URL(upstream);
   const agent = new http.Agent({ keepAlive: true });
 
-  function forward(req, res, headers, onStatus) {
+  function forward(req, res, headers, { url = req.url, onStatus } = {}) {
     // Keep the body's framing: without this Node sends a GET body unframed.
     if (req.headers['transfer-encoding']) headers['transfer-encoding'] = 'chunked';
     const out = http.request(
-      { host: target.hostname, port: target.port, method: req.method, path: req.url, headers, agent },
+      { host: target.hostname, port: target.port, method: req.method, path: url, headers, agent },
       upstreamRes => {
         onStatus?.(upstreamRes.statusCode);
         res.writeHead(upstreamRes.statusCode, forwardHeaders(upstreamRes.headers));
@@ -370,9 +384,13 @@ export function createProxy({ upstream, publicRoutes, verify, accounts, log = co
     if (!pathname.startsWith('/api/')) return forward(req, res, headers);
 
     if (!isSameOrigin(req)) throw new Refusal(403, 'cross-origin', 'This request came from another site.');
-    headers.authorization = `Bearer ${(await accounts.sessionFor(claims)).token}`;
-    forward(req, res, headers, status => {
-      if (status === 401) accounts.forget(claims);
+    const session = await accounts.sessionFor(claims);
+    headers.authorization = `Bearer ${session.token}`;
+    forward(req, res, headers, {
+      url: req.method === 'GET' ? listUrl(req.url, accountId(claims), session) : req.url,
+      onStatus: status => {
+        if (status === 401) accounts.forget(claims);
+      },
     });
   }
 

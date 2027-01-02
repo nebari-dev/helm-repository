@@ -3,7 +3,7 @@ name: analytics-pack
 description: Usage analytics for Nebari apps. Deploys Umami behind the Nebari gateway with Keycloak auth on the dashboard and public routes for the tracker.
 type: application
 # EffVer (https://jacobtomlinson.dev/effver/): pre-1.0 collapses to 0.MACRO.MICRO.
-version: 0.1.2
+version: 0.1.3
 appVersion: "3.4.0"
 keywords:
   - nebari
