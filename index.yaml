@@ -3,6 +3,29 @@ entries:
   analytics-pack:
   - apiVersion: v2
     appVersion: 3.4.0
+    created: "2027-01-02T16:44:48.672386447Z"
+    dependencies:
+    - name: nebari-app
+      repository: oci://quay.io/nebari/charts
+      version: '>=0.1.1'
+    description: Usage analytics for Nebari apps. Deploys Umami behind the Nebari
+      gateway with Keycloak auth on the dashboard and public routes for the tracker.
+    digest: 485bf55d51fa91b116d01b500080a3840f91f12e87433dadb2eb871f978a3d9c
+    home: https://github.com/nebari-dev/analytics-pack
+    keywords:
+    - nebari
+    - analytics
+    - umami
+    name: analytics-pack
+    sources:
+    - https://github.com/nebari-dev/analytics-pack
+    - https://github.com/umami-software/umami
+    type: application
+    urls:
+    - https://raw.githubusercontent.com/nebari-dev/helm-repository/gh-pages/helm/analytics-pack-0.1.3.tgz
+    version: 0.1.3
+  - apiVersion: v2
+    appVersion: 3.4.0
     created: "2027-01-02T16:19:43.954628064Z"
     dependencies:
     - name: nebari-app
@@ -73,9 +96,9 @@ entries:
   collab-hub:
   - apiVersion: v2
     appVersion: 0.8.1
-    created: "2027-01-02T16:19:43.956762392Z"
+    created: "2027-01-02T16:44:48.673522893Z"
     description: Helm chart for collab-hub-pack
-    digest: b34a6807d82364df192199ba8649a07555f6f7e8054762acd925bc2b2bc3f14e
+    digest: 041619ad711570090ecac161dd155299e56b556f2394da08b4474ac78528f18e
     home: https://github.com/nebari-dev/collab-hub-pack
     maintainers:
     - email: info@openteams.com
@@ -282,7 +305,7 @@ entries:
   dask-gateway-pack:
   - apiVersion: v2
     appVersion: 0.1.0
-    created: "2027-01-02T16:19:43.959802821Z"
+    created: "2027-01-02T16:44:48.675381839Z"
     dependencies:
     - name: dask-gateway
       repository: https://helm.dask.org
@@ -292,7 +315,7 @@ entries:
       the REST api is exposed through the shared Envoy Gateway via the NebariApp CRD;
       scheduler traffic and dashboards stay in-cluster behind the chart''s internal
       (ClusterIP) proxy.'
-    digest: b757f8817dee2546f5ecfd11f13af75af0b7582740ecf592f5ce793ab98e3e27
+    digest: d444d1114902ad1571718bb734eba1b595e6d4fccef300da1e8df7f6a4542d45
     name: dask-gateway-pack
     type: application
     urls:
@@ -301,13 +324,13 @@ entries:
   my-pack:
   - apiVersion: v2
     appVersion: 1.0.0
-    created: "2027-01-02T16:19:43.961094344Z"
+    created: "2027-01-02T16:44:48.675896897Z"
     dependencies:
     - name: nebari-app
       repository: oci://quay.io/nebari/charts
       version: '>=0.1.1'
     description: A Nebari Software Pack with auth-aware FastAPI application
-    digest: 09aa1e84b7c439f0ac5183d19cf0c6e67459fc8a26cb4a2222c332065b77c6cb
+    digest: c4eb8f1b6dabfe860c41b13889086fdc47e316b028c53c693e349a7317256a28
     name: my-pack
     type: application
     urls:
@@ -316,9 +339,9 @@ entries:
   nebari-app:
   - apiVersion: v2
     appVersion: v0.2.0
-    created: "2027-01-02T16:19:43.961286623Z"
+    created: "2027-01-02T16:44:48.676000403Z"
     description: Library chart providing a NebariApp custom resource template.
-    digest: fb9d219e0d3389a0553cf6ce17f9360536d4a8dc1d19d2c6ee7b357618f8c8cf
+    digest: 24c955c285dacc4be623a6fa8368933f865bcf8d204fdc6ee2646efc67b3f129
     name: nebari-app
     type: library
     urls:
@@ -357,11 +380,11 @@ entries:
   nebari-apps:
   - apiVersion: v2
     appVersion: 0.1.0
-    created: "2027-01-02T16:19:43.962299442Z"
+    created: "2027-01-02T16:44:48.676533759Z"
     description: Nebari Apps Pack - launch, manage, and observe static web applications
       on a Nebari cluster. Installs the App CRD and the apps-operator that reconciles
       Apps into Deployments, Services, and NebariApps.
-    digest: 21cc424a53a097774a9009d9c6eb0e1fda086f2e32f45e1081af98b620021622
+    digest: bebf3523c44d4b4cb83e64b107e5d07d564514e519b20abe44758a047717f152
     home: https://github.com/nebari-dev/apps-pack
     name: nebari-apps
     sources:
@@ -373,7 +396,7 @@ entries:
   nebari-cvat-pack:
   - apiVersion: v2
     appVersion: v2.85.0
-    created: "2027-01-02T16:19:43.99962455Z"
+    created: "2027-01-02T16:44:48.698421549Z"
     dependencies:
     - name: cvat
       repository: ""
@@ -382,7 +405,7 @@ entries:
       the platform''s Keycloak login: the upstream CVAT chart, vendored and patched,
       plus the NebariApp, routes, SecurityPolicy, NetworkPolicies, Postgres and a
       gateway login module that signs users in to CVAT from their Keycloak token.'
-    digest: ad0aa5e88b4b23098409f994895517b161bc44dde5d94c124a865df0e447231b
+    digest: ad2fa2873aabcfef4af31bcc515194ee8d8ff4f94f7c4d10976068b93bdef2a6
     home: https://github.com/nebari-dev/cvat-pack
     kubeVersion: '>= 1.23.0-0'
     name: nebari-cvat-pack
@@ -396,7 +419,7 @@ entries:
   nebari-data-science-pack:
   - apiVersion: v2
     appVersion: 5.4.3
-    created: "2027-01-02T16:19:44.015693961Z"
+    created: "2027-01-02T16:44:48.707678154Z"
     dependencies:
     - name: jupyterhub
       repository: https://hub.jupyter.org/helm-chart/
@@ -405,7 +428,7 @@ entries:
       repository: oci://quay.io/nebari/charts
       version: 0.1.1
     description: A Helm chart for deploying JupyterHub with jhub-apps on Kubernetes
-    digest: 1d65b09e1efea8da5e828e830a86869278f70ec13479182caee0d385a2551b3b
+    digest: 55b2183ced8564b79e3c2cfbe457eeb55c14cf3bed4c8bbf05c5cc1071dc73a3
     name: nebari-data-science-pack
     type: application
     urls:
@@ -512,9 +535,9 @@ entries:
   nebari-frames:
   - apiVersion: v2
     appVersion: v0.1.12
-    created: "2027-01-02T16:19:44.016368602Z"
+    created: "2027-01-02T16:44:48.708101523Z"
     description: Nebari Frames - single-binary Frames server (SPA + API) for Nebari
-    digest: 72ae80f452838a709937b7857b794622e164b69bed3a6dfa85e1eff9d11cdae9
+    digest: 0715f1481f1a55a0f9a88acbad10857dbc6feeca28375d4be44bad4a7da63857
     name: nebari-frames
     type: application
     urls:
@@ -603,7 +626,7 @@ entries:
   nebari-landing:
   - apiVersion: v2
     appVersion: 0.1.7-rc.3
-    created: "2027-01-02T16:19:44.024964874Z"
+    created: "2027-01-02T16:44:48.713841332Z"
     dependencies:
     - condition: redis.enabled
       name: redis
@@ -612,7 +635,7 @@ entries:
     description: 'Nebari Landing Page — React/keycloak-js SPA served by nginx + Go
       webapi backend, backed by Redis for pins, notifications, access requests, WebSocket
       fan-out, and WebSocket auth tickets. '
-    digest: d759c5a261027533fe723df9c83454f9f2b6b375ac4bccf58ead496371307f2d
+    digest: 50bbd534219e2ddcfc4d7a7d0e8d43be4d125567df1bf54ee02bd22bd930afe1
     maintainers:
     - name: OpenTeams
       url: https://github.com/nebari-dev
@@ -864,14 +887,14 @@ entries:
   nebari-langfuse:
   - apiVersion: v2
     appVersion: 3.179.1
-    created: "2027-01-02T16:19:44.051226464Z"
+    created: "2027-01-02T16:44:48.72725514Z"
     dependencies:
     - name: langfuse
       repository: https://langfuse.github.io/langfuse-k8s
       version: 1.5.34
     description: A Nebari Software Pack that deploys Langfuse (LLM observability)
       with NebariApp routing, TLS, and Keycloak SSO.
-    digest: d844a2d24bc9a279cabd924da3e4cd9393dec0fbc5b8023af36c39bb35dc7ec1
+    digest: 3ed476d2fd1625063b1e2385101732bce0a5c8b289757bfb08ea78359838bf5d
     home: https://langfuse.com/
     keywords:
     - langfuse
@@ -889,7 +912,7 @@ entries:
   nebari-lgtm-pack:
   - apiVersion: v2
     appVersion: 1.0.0
-    created: "2027-01-02T16:19:44.130078632Z"
+    created: "2027-01-02T16:44:48.770822159Z"
     dependencies:
     - name: grafana
       repository: https://grafana-community.github.io/helm-charts
@@ -920,7 +943,7 @@ entries:
       version: 6.0.1
     description: A Helm chart for deploying the Grafana LGTM observability stack (Loki,
       Grafana, Tempo, Mimir) on Kubernetes
-    digest: d94f9abf49aca4182b1dc5c4a4d26ed9c21f95670709a0de842617638692a852
+    digest: 3e4cd8f8836a7c52425b6ebea5510021c48fe0686bdffb2a81b88a6ba3d0ab40
     kubeVersion: '>=1.29.0-0'
     name: nebari-lgtm-pack
     type: application
@@ -1361,7 +1384,7 @@ entries:
   nebari-llm-serving:
   - apiVersion: v2
     appVersion: 0.3.0-rc.3
-    created: "2027-01-02T16:19:44.133603326Z"
+    created: "2027-01-02T16:44:48.77288254Z"
     dependencies:
     - alias: openmeter
       condition: openmeter.enabled
@@ -1369,7 +1392,7 @@ entries:
       repository: ""
       version: 0.1.0
     description: Nebari software pack for serving LLMs via llm-d
-    digest: 4fe993f8c3fa17df48a4917da14d5c41a4630afc80d5eebefe1c6449f364f2ee
+    digest: 16117ab4c21529f78e630d0a6296771c29bbad79140d68aec21ba8b25f1641fe
     name: nebari-llm-serving
     type: application
     urls:
@@ -1456,10 +1479,10 @@ entries:
   nebari-mem0:
   - apiVersion: v2
     appVersion: 2.2.1
-    created: "2027-01-02T16:19:44.134111684Z"
+    created: "2027-01-02T16:44:48.773229353Z"
     description: mem0 memory server for Nebari, with its own pgvector Postgres and
       a model-token proxy
-    digest: 9947ae59f9be93ffec11c9a8caab6670cd43df04b0eda49a73211f97e00dbe27
+    digest: 0ed0213dc057a47e2bea7527dde9c5af8093fa28d837d4e38534a1bb8dddaaa1
     name: nebari-mem0
     type: application
     urls:
@@ -1479,14 +1502,14 @@ entries:
   nebari-nebi-pack:
   - apiVersion: v2
     appVersion: "0.16"
-    created: "2027-01-02T16:19:44.135270796Z"
+    created: "2027-01-02T16:44:48.773955459Z"
     dependencies:
     - name: nebari-app
       repository: oci://quay.io/nebari/charts
       version: '>=0.1.1'
     description: A Helm chart for deploying Nebi (environment management platform)
       on Nebari
-    digest: a05a27869b40d6bc770d5b934dd0fbf9558f0c6f9ed1f99a28de7a8bae8359f2
+    digest: 87937d6c6869ca9d31e8320c3e678ba060899edd1982db8b0cd9f3e18bbe1aab
     name: nebari-nebi-pack
     type: application
     urls:
@@ -1549,10 +1572,10 @@ entries:
   nebari-oci-mirror:
   - apiVersion: v2
     appVersion: 3.1.2
-    created: "2027-01-02T16:19:44.13604709Z"
+    created: "2027-01-02T16:44:48.774266379Z"
     description: Read-only pull-through OCI registry mirror (CNCF Distribution in
       proxy mode) for Nebari, used as a conda-forge mirror by pixi
-    digest: 04cef1dc87a1a766fead420824b034da1e9f422041092c218d5460ca2ff482af
+    digest: 5d450498248a0fe797b7c4990ccfedbba9add371632c325de9f2b9b82f22f860
     name: nebari-oci-mirror
     type: application
     urls:
@@ -1563,9 +1586,9 @@ entries:
       kubebuilder.io/generated-by: kubebuilder
     apiVersion: v2
     appVersion: v0.2.0
-    created: "2027-01-02T16:19:44.13725401Z"
+    created: "2027-01-02T16:44:48.774798672Z"
     description: A Helm chart to distribute nebari-operator
-    digest: b3c038c849bcd0cbde629417e855d040e8e1c678f78601b20e81059dadf58751
+    digest: d7a895bfbd6df8ed636d2a57bbb19c623b49d684ea51507036f0331985a81e21
     keywords:
     - kubernetes
     - operator
@@ -1742,7 +1765,7 @@ entries:
   nebari-rayserve-pack:
   - apiVersion: v2
     appVersion: 2.43.0
-    created: "2027-01-02T16:19:44.14552397Z"
+    created: "2027-01-02T16:44:48.77960309Z"
     dependencies:
     - name: nebari-app
       repository: oci://quay.io/nebari/charts
@@ -1752,7 +1775,7 @@ entries:
       repository: https://ray-project.github.io/kuberay-helm/
       version: 1.3.0
     description: A Nebari Software Pack for Ray Serve
-    digest: 37a55715cf5742266881ab990c6466d0c5dd3a8507d3b5a6b3a122b05f1ebf5d
+    digest: c5305187ca6e61138152805b90a82dce284ae0c906f0be625347488a8c8c5bbe
     name: nebari-rayserve-pack
     type: application
     urls:
@@ -1791,13 +1814,13 @@ entries:
   nebari-superset:
   - apiVersion: v2
     appVersion: v0.4.0
-    created: "2027-01-02T16:19:44.158613801Z"
+    created: "2027-01-02T16:44:48.787542712Z"
     dependencies:
     - name: superset
       repository: https://apache.github.io/superset
       version: 0.17.2
     description: A Nebari Software Pack for Apache Superset
-    digest: 6e1348ce04ce9f58e7a0bf67e41e5b974b003331b4866155a80e63780b3c6b9a
+    digest: 7b0475c4be7e2b3fb302756e2856b9076e8875c100e2283d52545e680893cd92
     name: nebari-superset
     type: application
     urls:
@@ -1862,11 +1885,11 @@ entries:
   pack-testbed:
   - apiVersion: v2
     appVersion: 0.1.0
-    created: "2027-01-02T16:19:44.159152865Z"
+    created: "2027-01-02T16:44:48.787752369Z"
     description: CI test fixture for the Nebari reusable workflows (build/release/signing)
       and the NebariApp CRD API. NOT a production pack - do not install on shared
       clusters.
-    digest: 92386798a8a280763368b01cee0bf27aebfac675943a320a7bc85a684f24431e
+    digest: b013f2ff6e3f642efc6277e33049a7b5d258b2c9bbdfc59d23eefdf71a7c8eaa
     name: pack-testbed
     type: application
     urls:
@@ -1875,11 +1898,11 @@ entries:
   provenance-collector:
   - apiVersion: v2
     appVersion: 0.1.5
-    created: "2027-01-02T16:19:44.160432571Z"
+    created: "2027-01-02T16:44:48.788314257Z"
     description: Kubernetes provenance collector — discovers running container images,
       resolves digests, verifies signatures, checks for updates, and generates compliance-grade
       provenance reports.
-    digest: 045b05615d9b928916fe73ea7d5365a53118b0fe520a990e017d7d88b2b63425
+    digest: ab08729fa908f4ef95fa7f6d8f78259390118b37c2f355c85ffe3bd0b5861486
     home: https://github.com/nebari-dev/nebari-provenance-collector-pack
     keywords:
     - provenance
@@ -2076,10 +2099,10 @@ entries:
   skillsctl:
   - apiVersion: v2
     appVersion: 0.3.2
-    created: "2027-01-02T16:19:44.162227436Z"
+    created: "2027-01-02T16:44:48.788618977Z"
     description: A registry for discovering, installing, and publishing Claude Code
       skills
-    digest: 6ce6fd1323bd3f292b4e15782b5ce364c2a6aaa673b90315c7557c15bbccd4ce
+    digest: 7f4cf65bfe874293e70143ce5812d42964b294f8c885457308bedd6a47013ab4
     name: skillsctl
     type: application
     urls:
@@ -2250,4 +2273,4 @@ entries:
     urls:
     - https://raw.githubusercontent.com/nebari-dev/helm-repository/gh-pages/helm/skillsctl-0.1.0.tgz
     version: 0.1.0
-generated: "2027-01-02T16:19:43.953190768Z"
+generated: "2027-01-02T16:44:48.671523054Z"
