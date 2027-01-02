@@ -1,0 +1,20 @@
+{{- if eq .Values.engine "umami" }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "analytics-pack.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "analytics-pack.labels" . | nindent 4 }}
+    app.kubernetes.io/component: umami
+spec:
+  type: ClusterIP
+  ports:
+    - port: 3000
+      targetPort: http
+      protocol: TCP
+      name: http
+  selector:
+    {{- include "analytics-pack.selectorLabels" . | nindent 4 }}
+    app.kubernetes.io/component: umami
+{{- end }}

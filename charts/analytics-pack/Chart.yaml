@@ -1,0 +1,21 @@
+apiVersion: v2
+name: analytics-pack
+description: Usage analytics for Nebari apps. Deploys Umami behind the Nebari gateway with Keycloak auth on the dashboard and public routes for the tracker.
+type: application
+# EffVer (https://jacobtomlinson.dev/effver/): pre-1.0 collapses to 0.MACRO.MICRO.
+version: 0.1.0
+appVersion: "3.4.0"
+keywords:
+  - nebari
+  - analytics
+  - umami
+home: https://github.com/nebari-dev/analytics-pack
+sources:
+  - https://github.com/nebari-dev/analytics-pack
+  - https://github.com/umami-software/umami
+dependencies:
+  # Library chart that renders the NebariApp CR from .Values.nebariapp with
+  # templating enabled (https://github.com/nebari-dev/nebari-operator/tree/main/charts/nebari-app).
+  - name: nebari-app
+    repository: oci://quay.io/nebari/charts
+    version: ">=0.1.1"
