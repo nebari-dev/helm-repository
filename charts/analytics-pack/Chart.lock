@@ -3,4 +3,4 @@ dependencies:
   repository: oci://quay.io/nebari/charts
   version: 0.2.0
 digest: sha256:66ff591ba32d206dcb491f11d791b3d7bc77fcf879bd66db7328aea2cc019bd2
-generated: "2027-01-02T16:16:41.455312951Z"
+generated: "2027-01-02T16:42:19.300765894Z"
