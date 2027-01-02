@@ -137,7 +137,7 @@ keyManager:
   image:
     repository: ghcr.io/nebari-dev/llm-serving-pack/key-manager
     # Floating on main; pinned to a build sha at release time (see cicd-and-releasing).
-    tag: "sha-8b70519"
+    tag: "sha-060ca6a"
     pullPolicy: Always
   auditInterval: 5m
   oidcUserinfoURL: ""
@@ -277,11 +277,11 @@ openmeter:
   # workflow pins it.
   setup:
     image:
-      tag: "sha-8b70519"
+      tag: "sha-060ca6a"
   # The usage console's image (usage-console/); the release workflow pins it.
   console:
     image:
-      tag: "sha-8b70519"
+      tag: "sha-060ca6a"
   meters:
     # tagDimensions - the meters llm_tokens and llm_requests also group by
     # surface, agent, instance and subject, so usage and cost split by agent
@@ -369,7 +369,7 @@ limits:
     image:
       repository: ghcr.io/nebari-dev/llm-serving-pack/limit-checker
       # Floating on main; pinned to a build sha at release time (see cicd-and-releasing).
-      tag: "sha-8b70519"
+      tag: "sha-060ca6a"
       pullPolicy: Always
     # replicas - 2 or more is recommended: with more than one the chart adds a
     # PodDisruptionBudget (minAvailable 1), so a drain never leaves the routes
@@ -424,7 +424,7 @@ frontend:
   image:
     repository: ghcr.io/nebari-dev/llm-serving-pack/frontend
     # Floating on main; pinned to a build sha at release time (see cicd-and-releasing).
-    tag: "sha-8b70519"
+    tag: "sha-060ca6a"
     pullPolicy: Always
   # port nginx listens on. Must be > 1024 - the container runs as non-root
   # (UID 101) with all capabilities dropped and cannot bind privileged ports.
@@ -487,7 +487,7 @@ operator:
   image:
     repository: ghcr.io/nebari-dev/llm-serving-pack/operator
     # Floating on main; pinned to a build sha at release time (see cicd-and-releasing).
-    tag: "sha-8b70519"
+    tag: "sha-060ca6a"
     pullPolicy: Always
   webhook:
     # clusterIssuer - the cert-manager ClusterIssuer that signs the
@@ -501,6 +501,13 @@ operator:
     # templates/operator-webhook-cert.yaml.
     clusterIssuer: nebari-ca-issuer
 
+# grafanaDashboard - a Grafana dashboard of calls, failures, tokens and response
+# times for each model. It renders one ConfigMap that the lgtm pack's Grafana
+# loads into its Nebari folder. The dashboard is empty until the AI Gateway
+# exports its GenAI metrics (see Tracing in the docs).
+grafanaDashboard:
+  enabled: false
+
 # modelDownloader - the init/job image the operator uses to fetch model
 # weights before a serving Deployment starts. Rendered into the operator's
 # LLM_MODEL_DOWNLOADER_IMAGE env var (operator-deployment.yaml) rather than
@@ -509,7 +516,7 @@ modelDownloader:
   image:
     repository: ghcr.io/nebari-dev/llm-serving-pack/model-downloader
     # Floating on main; pinned to a build sha at release time (see cicd-and-releasing).
-    tag: "sha-8b70519"
+    tag: "sha-060ca6a"
 
 defaults:
   serving:
